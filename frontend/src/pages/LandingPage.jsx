@@ -21,12 +21,28 @@ import { useToast } from "../context/ToastContext";
 
 const MODES = [
   {
+    id: "mini",
+    title: "IPL Mini Auction",
+    badge: "2027 MINI",
+    budget: "₹90 Cr",
+    squad: "25 Players • 8 OS",
+    desc: "Start with retained franchise cores and spend the remaining purse to fill squad gaps.",
+  },
+  {
     id: "mega",
     title: "IPL Mega Auction",
     badge: "FULL 25-PLAYER",
     budget: "₹120 Cr",
     squad: "25 Players • 8 OS",
     desc: "Authentic Mega Auction strategy with marquee sets, overseas limits & deep squad building.",
+  },
+  {
+    id: "hundred",
+    title: "The Hundred Auction",
+    badge: "SHORT-FORM",
+    budget: "₹100 Cr",
+    squad: "15 Players • 4 OS",
+    desc: "A compact 100-ball style squad draft with tight overseas selection and quick bidding.",
   },
   {
     id: "sprint11",
@@ -38,7 +54,7 @@ const MODES = [
   },
   {
     id: "sprint5",
-    title: "5-Player Sprint",
+    title: "Fab 5 Sprint",
     badge: "FAST DEMO",
     budget: "₹40 Cr",
     squad: "5 Players • 2 OS",

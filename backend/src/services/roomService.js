@@ -4,11 +4,23 @@ const Team = require("../models/Team");
 const { generateScoutReport } = require("./scoutService");
 
 const MODE_CONFIG = {
+  mini: {
+    label: "IPL Mini Auction",
+    totalBudget: 90,
+    maxSquadSize: 25,
+    maxOverseas: 8,
+  },
   mega: {
     label: "IPL Mega Auction",
     totalBudget: 120,
     maxSquadSize: 25,
     maxOverseas: 8,
+  },
+  hundred: {
+    label: "The Hundred Auction",
+    totalBudget: 100,
+    maxSquadSize: 15,
+    maxOverseas: 4,
   },
   sprint11: {
     label: "11-Player Classic",
@@ -17,7 +29,7 @@ const MODE_CONFIG = {
     maxOverseas: 4,
   },
   sprint5: {
-    label: "5-Player Sprint",
+    label: "Fab 5 Sprint",
     totalBudget: 40,
     maxSquadSize: 5,
     maxOverseas: 2,
@@ -280,9 +292,55 @@ const createRoom = async ({
     throw createServiceError("No franchises found in database. Run seed first.", 500);
   }
 
+  const retainedByTeam = new Map();
+  const retainedPlayerIds = new Set();
+
+  if (mode === "mini") {
+    const retainedCandidates = players.filter((p) => p.status === "AVAILABLE");
+    teams.forEach((team, teamIndex) => {
+      const retained = [];
+      let candidateIndex = teamIndex;
+
+      while (retained.length < 3 && candidateIndex < retainedCandidates.length) {
+        const player = retainedCandidates[candidateIndex];
+        if (
+          player &&
+          !retainedPlayerIds.has(String(player._id)) &&
+          (retained.filter((p) => p.isOverseas).length < 1 || !player.isOverseas)
+        ) {
+          retainedPlayerIds.add(String(player._id));
+          retained.push({
+            playerId: player._id,
+            name: player.name,
+            country: player.country,
+            role: player.role,
+            category: player.category || "Capped",
+            isOverseas: Boolean(player.isOverseas),
+            basePrice: player.basePrice,
+            soldPrice: player.basePrice,
+            setNumber: player.setNumber || 1,
+            iplMatches: player.iplMatches || 0,
+            runs: player.runs || 0,
+            wickets: player.wickets || 0,
+            strikeRate: player.strikeRate || 0,
+            economy: player.economy || 0,
+          });
+        }
+        candidateIndex += teams.length;
+      }
+
+      retainedByTeam.set(String(team._id), retained);
+    });
+  }
+
   const roomTeams = teams.map((t) => {
     const isClaimedByHost = teamId && String(t._id) === String(teamId);
     const shouldBeBot = !isClaimedByHost && (playType === "solo" || autoFillBots);
+    const retained = retainedByTeam.get(String(t._id)) || [];
+    const retainedSpend = retained.reduce(
+      (sum, player) => sum + Number(player.soldPrice || 0),
+      0
+    );
     return {
       teamId: t._id,
       name: t.name,
@@ -291,11 +349,11 @@ const createRoom = async ({
       primaryColor: t.primaryColor,
       secondaryColor: t.secondaryColor,
       totalPurse: cfg.totalBudget,
-      remainingPurse: cfg.totalBudget,
+      remainingPurse: roundCr(cfg.totalBudget - retainedSpend),
       ownerUserId: isClaimedByHost ? hostUserId : shouldBeBot ? `bot_${t.shortName}` : null,
       ownerName: isClaimedByHost ? hostName : shouldBeBot ? `${t.shortName} Bot` : null,
       isBot: shouldBeBot,
-      squad: [],
+      squad: retained,
     };
   });
 
@@ -312,7 +370,9 @@ const createRoom = async ({
     maxSquadSize: cfg.maxSquadSize,
     maxOverseas: cfg.maxOverseas,
     roomTeams,
-    availablePlayerIds: players.map((p) => p._id),
+    availablePlayerIds: players
+      .filter((p) => !retainedPlayerIds.has(String(p._id)))
+      .map((p) => p._id),
     unsoldPlayerIds: [],
     timerDuration: Math.max(5, Math.min(120, Number(timerDuration) || 20)),
     aiAutoBidEnabled: playType === "solo" || autoFillBots,

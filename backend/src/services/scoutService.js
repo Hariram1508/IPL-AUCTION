@@ -1,5 +1,7 @@
 const MODE_MIN_SQUAD = {
+  mini: 18,
   mega: 11,
+  hundred: 11,
   sprint11: 11,
   sprint5: 5,
 };
@@ -64,7 +66,12 @@ const evaluateSingleTeam = (team, mode = "mega", totalBudget = 120) => {
 
   // Component scores (out of 100)
   // 1. Playing XI / Core Depth (30 pts)
-  const targetSize = mode === "sprint5" ? 5 : mode === "sprint11" ? 11 : 18;
+  const targetSize =
+    mode === "sprint5" ? 5 :
+    mode === "hundred" ? 15 :
+    mode === "sprint11" ? 11 :
+    mode === "mini" ? 18 :
+    18;
   const depthRatio = Math.min(1, squad.length / targetSize);
   let score = depthRatio * 30;
 

@@ -19,9 +19,11 @@ import { ROLE_COLORS, formatCr } from "../utils/formatters";
 import { downloadSquadPosterPng } from "../utils/posterGenerator";
 
 const MODE_LABELS = {
+  mini: "IPL Mini Auction",
   mega: "IPL Mega Auction",
+  hundred: "The Hundred Auction",
   sprint11: "11-Player Classic",
-  sprint5: "5-Player Sprint",
+  sprint5: "Fab 5 Sprint",
 };
 
 const AuctionSummaryPage = () => {

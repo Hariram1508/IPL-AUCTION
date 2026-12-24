@@ -90,7 +90,7 @@ const auctionRoomSchema = new mongoose.Schema(
     },
     mode: {
       type: String,
-      enum: ["mega", "sprint11", "sprint5"],
+      enum: ["mini", "mega", "hundred", "sprint11", "sprint5"],
       default: "mega",
     },
     playType: {
