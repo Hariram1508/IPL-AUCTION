@@ -1,27 +1,25 @@
-import { Gavel, AlertTriangle, Zap, SkipForward } from "lucide-react";
+import { Gavel, AlertTriangle, Zap } from "lucide-react";
 import { formatCr, roundCr } from "../utils/formatters";
 
 const BiddingConsole = ({
   team,
   auctionState,
   onPlaceBid,
-  onPassLot,
   busy = false,
 }) => {
   if (!team) return null;
 
   const player = auctionState?.currentPlayer;
   const isLive = auctionState?.status === "LIVE" && Boolean(player);
-  const highestId = auctionState?.highestBidder?._id || auctionState?.highestBidder;
-  const isHighestBidder = highestId && String(highestId) === String(team._id || team.teamId);
-  const hasPassed = (auctionState?.passedTeamIds || []).includes(
-    String(team._id || team.teamId)
-  );
+  const isHighestBidder =
+    auctionState?.highestBidder &&
+    String(auctionState.highestBidder._id || auctionState.highestBidder) ===
+      String(team._id);
 
   const squadCount = team.squadCount ?? team.players?.length ?? 0;
   const overseasCount = team.overseasCount ?? 0;
-  const maxSquad = team.maxSquadSize || 25;
-  const maxOverseas = team.maxOverseas || 8;
+  const maxSquad = auctionState?.maxSquadSize || 25;
+  const maxOverseas = auctionState?.maxOverseas || 8;
   const nextMinBid = auctionState?.nextMinBid || 0;
 
   let blockReason = "";
@@ -29,7 +27,6 @@ const BiddingConsole = ({
   else if (auctionState?.status === "PAUSED") blockReason = "Auction is paused";
   else if (!isLive) blockReason = "Bidding is currently closed";
   else if (isHighestBidder) blockReason = "You hold the highest bid!";
-  else if (hasPassed) blockReason = "You passed on this player";
   else if (squadCount >= maxSquad) blockReason = `Squad full (${maxSquad}/${maxSquad})`;
   else if (player.isOverseas && overseasCount >= maxOverseas)
     blockReason = `Overseas quota full (${maxOverseas}/${maxOverseas})`;
@@ -37,7 +34,6 @@ const BiddingConsole = ({
     blockReason = `Insufficient purse (${formatCr(team.remainingPurse)} left)`;
 
   const canBid = !blockReason && !busy;
-  const canPass = isLive && !isHighestBidder && !hasPassed && !busy;
 
   const quickRaises = [0.25, 0.5, 1, 2];
 
@@ -66,23 +62,11 @@ const BiddingConsole = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {isHighestBidder && isLive && (
-            <span className="px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold animate-pulse">
-              LEADING BID
-            </span>
-          )}
-          {canPass && (
-            <button
-              type="button"
-              onClick={onPassLot}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-bold transition cursor-pointer"
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-              Pass Lot
-            </button>
-          )}
-        </div>
+        {isHighestBidder && isLive && (
+          <span className="px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold animate-pulse">
+            LEADING BID
+          </span>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">

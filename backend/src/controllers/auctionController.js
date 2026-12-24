@@ -1,13 +1,15 @@
-const roomService = require("../services/roomService");
-
-const MAIN_ROOM = "MAIN";
+const auctionService = require("../services/auctionService");
+const Player = require("../models/Player");
+const Team = require("../models/Team");
+const BidLog = require("../models/BidLog");
 
 const getAuctionState = async (req, res, next) => {
   try {
-    const code = (req.query.room || MAIN_ROOM).toUpperCase();
-    const doc = await roomService.getRoomOrThrow(code);
-    const auctionState = roomService.serializeRoom(doc);
-    res.status(200).json({ success: true, auctionState });
+    const state = await auctionService.serializeAuctionState();
+    res.status(200).json({
+      success: true,
+      auctionState: state,
+    });
   } catch (error) {
     next(error);
   }
@@ -15,7 +17,12 @@ const getAuctionState = async (req, res, next) => {
 
 const bringNextPlayer = async (req, res, next) => {
   try {
-    const auctionState = await roomService.bringNextPlayer(MAIN_ROOM, req.body || {});
+    const { playerId, role, category } = req.body || {};
+    const auctionState = await auctionService.bringNextPlayer({
+      playerId,
+      role,
+      category,
+    });
     res.status(200).json({
       success: true,
       message: "Player brought to auction podium",
@@ -29,6 +36,7 @@ const bringNextPlayer = async (req, res, next) => {
 const placeBid = async (req, res, next) => {
   try {
     const { amount, teamId: bodyTeamId } = req.body || {};
+
     let teamId = null;
     if (req.user.role === "TEAM_OWNER") {
       teamId = req.user.team?._id || req.user.team;
@@ -47,13 +55,17 @@ const placeBid = async (req, res, next) => {
       });
     }
 
-    const auctionState = await roomService.placeBid(MAIN_ROOM, {
+    const auctionState = await auctionService.placeBid({
       teamId,
       amount,
       bidderName: req.user.name,
       isAI: false,
     });
-    res.status(200).json({ success: true, auctionState });
+
+    res.status(200).json({
+      success: true,
+      auctionState,
+    });
   } catch (error) {
     next(error);
   }
@@ -61,11 +73,12 @@ const placeBid = async (req, res, next) => {
 
 const hammerCurrentPlayer = async (req, res, next) => {
   try {
-    const result = await roomService.hammerCurrentPlayer(
-      MAIN_ROOM,
-      req.body?.forcedStatus || null
-    );
-    res.status(200).json({ success: true, ...result });
+    const { forcedStatus } = req.body || {};
+    const result = await auctionService.hammerCurrentPlayer(forcedStatus || null);
+    res.status(200).json({
+      success: true,
+      ...result,
+    });
   } catch (error) {
     next(error);
   }
@@ -73,8 +86,11 @@ const hammerCurrentPlayer = async (req, res, next) => {
 
 const pauseAuction = async (req, res, next) => {
   try {
-    const auctionState = await roomService.pauseAuction(MAIN_ROOM);
-    res.status(200).json({ success: true, auctionState });
+    const auctionState = await auctionService.pauseAuction();
+    res.status(200).json({
+      success: true,
+      auctionState,
+    });
   } catch (error) {
     next(error);
   }
@@ -82,8 +98,11 @@ const pauseAuction = async (req, res, next) => {
 
 const resumeAuction = async (req, res, next) => {
   try {
-    const auctionState = await roomService.resumeAuction(MAIN_ROOM);
-    res.status(200).json({ success: true, auctionState });
+    const auctionState = await auctionService.resumeAuction();
+    res.status(200).json({
+      success: true,
+      auctionState,
+    });
   } catch (error) {
     next(error);
   }
@@ -91,8 +110,11 @@ const resumeAuction = async (req, res, next) => {
 
 const updateSettings = async (req, res, next) => {
   try {
-    const auctionState = await roomService.updateSettings(MAIN_ROOM, req.body || {});
-    res.status(200).json({ success: true, auctionState });
+    const auctionState = await auctionService.updateSettings(req.body || {});
+    res.status(200).json({
+      success: true,
+      auctionState,
+    });
   } catch (error) {
     next(error);
   }
@@ -100,8 +122,11 @@ const updateSettings = async (req, res, next) => {
 
 const requeueUnsold = async (req, res, next) => {
   try {
-    const result = await roomService.requeueUnsoldPlayers(MAIN_ROOM);
-    res.status(200).json({ success: true, ...result });
+    const result = await auctionService.requeueUnsoldPlayers();
+    res.status(200).json({
+      success: true,
+      ...result,
+    });
   } catch (error) {
     next(error);
   }
@@ -109,7 +134,7 @@ const requeueUnsold = async (req, res, next) => {
 
 const undoLastHammer = async (req, res, next) => {
   try {
-    const auctionState = await roomService.undoLastHammer(MAIN_ROOM);
+    const auctionState = await auctionService.undoLastHammer();
     res.status(200).json({
       success: true,
       message: "Last hammer action undone",
@@ -122,7 +147,7 @@ const undoLastHammer = async (req, res, next) => {
 
 const resetAuction = async (req, res, next) => {
   try {
-    const auctionState = await roomService.resetRoom(MAIN_ROOM);
+    const auctionState = await auctionService.resetAuction();
     res.status(200).json({
       success: true,
       message: "Auction reset completely",
@@ -135,12 +160,17 @@ const resetAuction = async (req, res, next) => {
 
 const getBidHistory = async (req, res, next) => {
   try {
-    const code = (req.query.room || MAIN_ROOM).toUpperCase();
-    const doc = await roomService.getRoomOrThrow(code);
+    const limit = Math.min(100, Number(req.query.limit) || 30);
+    const logs = await BidLog.find({ roomId: auctionService.ROOM_ID })
+      .populate("player", "name role country basePrice")
+      .populate("team", "name shortName primaryColor")
+      .sort({ createdAt: -1 })
+      .limit(limit);
+
     res.status(200).json({
       success: true,
-      count: doc.bidHistory.length,
-      logs: doc.bidHistory,
+      count: logs.length,
+      logs,
     });
   } catch (error) {
     next(error);
@@ -149,9 +179,67 @@ const getBidHistory = async (req, res, next) => {
 
 const getAnalytics = async (req, res, next) => {
   try {
-    const code = (req.query.room || MAIN_ROOM).toUpperCase();
-    const analytics = await roomService.getRoomAnalytics(code);
-    res.status(200).json({ success: true, analytics });
+    const [teams, soldPlayers, statusCounts] = await Promise.all([
+      Team.find().populate("players").sort({ shortName: 1 }),
+      Player.find({ status: "SOLD" })
+        .populate("soldTo", "name shortName primaryColor secondaryColor")
+        .sort({ soldPrice: -1 }),
+      Player.aggregate([
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const teamSpending = teams.map((t) => ({
+      shortName: t.shortName,
+      name: t.name,
+      primaryColor: t.primaryColor,
+      totalPurse: t.totalPurse,
+      remainingPurse: t.remainingPurse,
+      spentPurse: auctionService.roundCr(t.totalPurse - t.remainingPurse),
+      squadCount: t.players.length,
+      overseasCount: t.players.filter((p) => p.isOverseas).length,
+    }));
+
+    const roleSpendingMap = {
+      Batsman: { role: "Batsman", count: 0, totalSpent: 0 },
+      Bowler: { role: "Bowler", count: 0, totalSpent: 0 },
+      "All-Rounder": { role: "All-Rounder", count: 0, totalSpent: 0 },
+      "Wicket-Keeper": { role: "Wicket-Keeper", count: 0, totalSpent: 0 },
+    };
+
+    for (const p of soldPlayers) {
+      if (roleSpendingMap[p.role]) {
+        roleSpendingMap[p.role].count += 1;
+        roleSpendingMap[p.role].totalSpent = auctionService.roundCr(
+          roleSpendingMap[p.role].totalSpent + (p.soldPrice || 0)
+        );
+      }
+    }
+
+    const totalMoneySpent = auctionService.roundCr(
+      soldPlayers.reduce((sum, p) => sum + (p.soldPrice || 0), 0)
+    );
+
+    const statusSummary = {
+      AVAILABLE: 0,
+      IN_AUCTION: 0,
+      SOLD: 0,
+      UNSOLD: 0,
+    };
+    for (const item of statusCounts) {
+      statusSummary[item._id] = item.count;
+    }
+
+    res.status(200).json({
+      success: true,
+      analytics: {
+        totalMoneySpent,
+        topBuys: soldPlayers.slice(0, 10),
+        teamSpending,
+        roleSpending: Object.values(roleSpendingMap),
+        statusSummary,
+      },
+    });
   } catch (error) {
     next(error);
   }

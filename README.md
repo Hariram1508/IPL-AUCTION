@@ -1,39 +1,43 @@
-# IPL Mega & Mini Auction — Real-Time Multiplayer & Solo AI Simulator
+# CrickAuction — Real-Time IPL Auction Simulator & AI Scout Engine
 
-A full-stack real-time **IPL Auction Simulation Platform** built with **Node.js, Express 5, MongoDB, Socket.IO, React 19, Tailwind CSS v4, Framer Motion, and Recharts**.
+A full-stack **CrickAuction-style IPL Mega Auction** simulator built with **Node.js, Express 5, MongoDB, Socket.IO, React 19, Vite 8, Tailwind CSS v4, Framer Motion, and Recharts**.
 
 ## Key Features
 
-- **Play Solo vs 9 AI Franchises**:
-  - Pick any of the 10 IPL teams, choose **Mega Auction** (fresh ₹120 Cr purse) or **Mini Auction** (each team starts with 3 retained core stars & ₹90 Cr purse), select timer speed (`10s / 15s / 20s`), and battle autonomous AI teams immediately.
-  - **Pass Lot Fast-Forward**: Skip unwanted lots with 1 click—AI teams settle the lot instantly and advance automatically.
-- **Multiplayer Rooms with Shareable Room Codes**:
-  - Host public or private rooms with unique 6-character room codes (e.g., `IPL482`), claim franchises in-room, chat live, and send reactions.
-  - Sub-second Socket.IO synchronization, server-authoritative countdown timer with late-bid reset, concurrency-safe bid validation, and Auto-Advance between lots.
-- **AI Squad Scout Ratings & 2x PNG Poster Export**:
-  - Evaluates every franchise roster on a `0–100` scale (`S / A+ / A / B+ / B / C`) with role balance analysis and tactical scout verdicts.
-  - 1-click **2x High-Resolution PNG Squad Poster** export rendered cleanly in the browser.
-- **Player Pool & Analytics**:
-  - 70+ seeded IPL players across Marquee, Capped, and Uncapped sets with Auctioneer CRUD (`/players`), franchise squad views (`/teams`), and Recharts expenditure breakdowns (`/analytics`).
+- **CrickAuction Studio UI**: High-contrast dark monochrome glassmorphism (`#000000` / `#0c0d10` / `#0e1015`) with pixel-arcade display headers (`Silkscreen` + `Inter`).
+- **3 Auction Formats**:
+  - **IPL Mega Auction** (25 Players • ₹120 Cr • Max 8 Overseas)
+  - **11-Player Classic** (11 Players • ₹80 Cr • Max 4 Overseas)
+  - **5-Player Sprint** (5 Players • ₹40 Cr • Max 2 Overseas)
+- **Solo vs 9 AI Bots & Multiplayer Rooms**:
+  - Launch an instant solo room against 9 autonomous AI franchise managers, or create a 6-character code multiplayer lobby (`/lobby/:roomCode`) with Public Directory listing.
+  - Real-time Socket.IO bidding, server-deadline countdown bar, **Pass Consensus**, **Fast-Forward Lot**, **Sim 10 Lots**, Pause/Resume, Undo Hammer, and Accelerated Unsold Rounds.
+- **Post-Auction Summary (`/summary/:roomCode`)**:
+  - **AI Scout Ratings (0–100)** with `A+`–`C` grades, tactical verdicts, and Winner Crown
+  - **Playing XI Builder** with interactive toggle selection
+  - **High-Resolution Squad Poster PNG Export** (client-side Canvas export)
+  - **Post-Auction Player Trade Modal** with purse validation & automatic Scout recalculation
+- **Pre-Seeded Demo Rooms**:
+  - `#DEMO26` — Ready-to-launch Public Mega Auction Lobby
+  - `#SHOW26` — Completed 5-Player Sprint Showcase with full Scout Report & Posters
 
-## Setup & Running Locally
+## Running Locally
 
-### 1. Prerequisites
-- Node.js v18+
-- MongoDB running locally on `127.0.0.1:27017` (or set `MONGO_URI` in `backend/.env`)
-
-### 2. Backend Setup
+### 1. Seed Database (Teams, 70 Players, & Demo Rooms)
 ```bash
 cd backend
-npm install
 npm run seed:all
+```
+
+### 2. Start Backend (`PORT=5001`)
+```bash
+cd backend
 npm run dev
 ```
 
-### 3. Frontend Setup
+### 3. Start Frontend (`PORT=5173`)
 ```bash
 cd frontend
-npm install
 npm run dev
 ```
 

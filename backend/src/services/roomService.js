@@ -1,7 +1,28 @@
 const AuctionRoom = require("../models/AuctionRoom");
 const Player = require("../models/Player");
 const Team = require("../models/Team");
-const { evaluateRoomSquads } = require("./ratingService");
+const { generateScoutReport } = require("./scoutService");
+
+const MODE_CONFIG = {
+  mega: {
+    label: "IPL Mega Auction",
+    totalBudget: 120,
+    maxSquadSize: 25,
+    maxOverseas: 8,
+  },
+  sprint11: {
+    label: "11-Player Classic",
+    totalBudget: 80,
+    maxSquadSize: 11,
+    maxOverseas: 4,
+  },
+  sprint5: {
+    label: "5-Player Sprint",
+    totalBudget: 40,
+    maxSquadSize: 5,
+    maxOverseas: 2,
+  },
+};
 
 const roundCr = (val) => Math.round(Number(val) * 100) / 100;
 
@@ -13,10 +34,10 @@ const getBidIncrement = (currentBid) => {
   return 0.5;
 };
 
-const getMinimumNextBid = (room, player) => {
-  if (!player) return 0;
+const getMinimumNextBid = (room) => {
+  if (!room.currentPlayer) return 0;
   if (!room.highestBidderTeamId) {
-    return roundCr(player.basePrice);
+    return roundCr(room.currentPlayer.basePrice);
   }
   return roundCr(room.currentBid + getBidIncrement(room.currentBid));
 };
@@ -28,263 +49,56 @@ const createServiceError = (message, statusCode = 400) => {
 };
 
 let ioInstance = null;
-let globalTickInterval = null;
+let roomTimerInterval = null;
 const roomLocks = new Map();
-const aiTimers = new Map();
-const autoAdvanceTimers = new Map();
-const activeHumanTeamsByRoom = new Map(); // roomCode -> Set<teamId>
-const aiValuations = new Map(); // `${roomCode}:${playerId}:${teamId}` -> maxVal
-const lastUndoByRoom = new Map(); // roomCode -> snapshot
-const liveRoomCodes = new Set();
+const roomAITimers = new Map();
+const roomAIValuations = new Map();
+const roomOnlineCounts = new Map();
 
 const withRoomLock = (roomCode, fn) => {
-  const code = String(roomCode || "MAIN").toUpperCase();
+  const code = String(roomCode).toUpperCase();
   const prev = roomLocks.get(code) || Promise.resolve();
-  const run = prev.then(fn, fn);
+  const next = prev.then(fn, fn);
   roomLocks.set(
     code,
-    run.catch(() => {})
+    next.catch(() => {})
   );
-  return run;
+  return next;
 };
 
-const clearRoomTimers = (roomCode) => {
-  const code = String(roomCode).toUpperCase();
-  if (aiTimers.has(code)) {
-    clearTimeout(aiTimers.get(code));
-    aiTimers.delete(code);
-  }
-  if (autoAdvanceTimers.has(code)) {
-    clearTimeout(autoAdvanceTimers.get(code));
-    autoAdvanceTimers.delete(code);
-  }
-};
-
-const clearAITimer = (roomCode) => {
-  const code = String(roomCode).toUpperCase();
-  if (aiTimers.has(code)) {
-    clearTimeout(aiTimers.get(code));
-    aiTimers.delete(code);
-  }
-};
-
-const generateRoomCode = async (prefix = "") => {
+const generateRoomCode = () => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  for (let attempt = 0; attempt < 15; attempt++) {
-    let code = prefix;
-    const len = 6 - prefix.length;
-    for (let i = 0; i < len; i++) {
-      code += chars[Math.floor(Math.random() * chars.length)];
-    }
-    const exists = await AuctionRoom.exists({ roomCode: code });
-    if (!exists) return code;
+  let out = "";
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
   }
-  return `${prefix}${Date.now().toString().slice(-4)}`;
+  return out;
 };
 
-const buildRoomSnapshotFromCatalog = async (format = "MEGA") => {
-  const [masterTeams, masterPlayers] = await Promise.all([
-    Team.find({ isActive: true }).sort({ shortName: 1 }),
-    Player.find().sort({ setNumber: 1, basePrice: -1, name: 1 }),
-  ]);
-
-  const teams = masterTeams.map((t) => ({
-    teamId: String(t._id),
-    name: t.name,
-    shortName: t.shortName,
-    city: t.city || "India",
-    primaryColor: t.primaryColor || "#2563eb",
-    secondaryColor: t.secondaryColor || "#ffffff",
-    totalPurse: t.totalPurse || 120,
-    remainingPurse: t.totalPurse || 120,
-    maxSquadSize: t.maxSquadSize || 25,
-    maxOverseas: t.maxOverseas || 8,
-    claimedByUserId: null,
-    claimedByName: null,
-    players: [],
-  }));
-
-  const playerPool = masterPlayers.map((p) => ({
-    playerId: String(p._id),
-    name: p.name,
-    country: p.country,
-    role: p.role,
-    isOverseas: Boolean(p.isOverseas),
-    basePrice: p.basePrice,
-    category: p.category || "Capped",
-    setNumber: p.setNumber || 1,
-    age: p.age || 26,
-    battingStyle: p.battingStyle || "Right-Hand Bat",
-    bowlingStyle: p.bowlingStyle || "None",
-    iplMatches: p.iplMatches || 0,
-    runs: p.runs || 0,
-    wickets: p.wickets || 0,
-    strikeRate: p.strikeRate || 0,
-    economy: p.economy || 0,
-    status: "AVAILABLE",
-    soldToTeamId: null,
-    soldToShortName: null,
-    soldToColor: null,
-    soldPrice: null,
-    isRetained: false,
-  }));
-
-  // If MINI Auction format, assign 3 realistic retained core players per franchise
-  if (format === "MINI" && teams.length > 0 && playerPool.length >= teams.length * 3) {
-    const retentionPrices = [14, 10, 6]; // 30 Cr retained per franchise -> starts with 90 Cr
-    const availablePool = [...playerPool];
-
-    for (let slot = 0; slot < retentionPrices.length; slot++) {
-      const price = retentionPrices[slot];
-      for (const team of teams) {
-        const currentOverseas = team.players.filter((x) => x.isOverseas).length;
-        const candidateIdx = availablePool.findIndex((p) => {
-          if (p.status !== "AVAILABLE") return false;
-          if (p.isOverseas && currentOverseas >= 1) return false; // max 1 overseas retained
-          if (slot === 0) return p.category === "Marquee" || p.basePrice >= 1.5;
-          if (slot === 1) return p.role === "Bowler" || p.role === "All-Rounder";
-          return true;
-        });
-
-        const fallbackIdx =
-          candidateIdx !== -1
-            ? candidateIdx
-            : availablePool.findIndex((p) => p.status === "AVAILABLE");
-
-        if (fallbackIdx !== -1) {
-          const picked = availablePool[fallbackIdx];
-          picked.status = "SOLD";
-          picked.soldToTeamId = team.teamId;
-          picked.soldToShortName = team.shortName;
-          picked.soldToColor = team.primaryColor;
-          picked.soldPrice = price;
-          picked.isRetained = true;
-
-          team.players.push({
-            playerId: picked.playerId,
-            name: picked.name,
-            country: picked.country,
-            role: picked.role,
-            isOverseas: picked.isOverseas,
-            category: picked.category,
-            basePrice: picked.basePrice,
-            soldPrice: price,
-            isRetained: true,
-            iplMatches: picked.iplMatches,
-            runs: picked.runs,
-            wickets: picked.wickets,
-            strikeRate: picked.strikeRate,
-            economy: picked.economy,
-          });
-          team.remainingPurse = roundCr(Math.max(0, team.remainingPurse - price));
-        }
-      }
-    }
-  }
-
-  return { teams, playerPool };
-};
-
-const getOrCreateMainRoom = async () => {
-  let room = await AuctionRoom.findOne({ roomCode: "MAIN" });
-  if (!room) {
-    const { teams, playerPool } = await buildRoomSnapshotFromCatalog("MEGA");
-    room = await AuctionRoom.create({
-      roomCode: "MAIN",
-      roomName: "Global IPL Mega Auction",
-      mode: "MULTIPLAYER",
-      format: "MEGA",
-      isPublic: true,
-      timerDuration: 20,
-      resetTimerOnBid: 10,
-      aiAutoBidEnabled: false,
-      autoAdvance: true,
-      teams,
-      playerPool,
-    });
-  }
-  return room;
-};
-
-const getRoomOrThrow = async (roomCode = "MAIN") => {
-  const code = String(roomCode || "MAIN").toUpperCase().trim();
-  if (code === "MAIN") {
-    return getOrCreateMainRoom();
-  }
-  const room = await AuctionRoom.findOne({ roomCode: code });
-  if (!room) {
-    throw createServiceError(`Auction room '${code}' not found`, 404);
-  }
-  return room;
-};
-
-const enrichRoomTeam = (team) => {
-  const t = typeof team.toObject === "function" ? team.toObject() : team;
-  const players = t.players || [];
-  const roleBreakdown = {
-    Batsman: 0,
-    Bowler: 0,
-    "All-Rounder": 0,
-    "Wicket-Keeper": 0,
-  };
-  let overseasCount = 0;
-  for (const p of players) {
-    if (p.isOverseas) overseasCount += 1;
-    if (roleBreakdown[p.role] !== undefined) roleBreakdown[p.role] += 1;
-  }
-
-  return {
-    ...t,
-    _id: t.teamId,
-    squadCount: players.length,
-    overseasCount,
-    spentPurse: roundCr((t.totalPurse || 120) - (t.remainingPurse || 0)),
-    roleBreakdown,
-  };
-};
+const toPlayerSnapshot = (player) => ({
+  playerId: player._id,
+  name: player.name,
+  country: player.country,
+  role: player.role,
+  category: player.category || "Capped",
+  isOverseas: Boolean(player.isOverseas),
+  basePrice: player.basePrice,
+  setNumber: player.setNumber || 1,
+  age: player.age || 26,
+  battingStyle: player.battingStyle || "Right-Hand Bat",
+  bowlingStyle: player.bowlingStyle || "None",
+  iplMatches: player.iplMatches || 0,
+  runs: player.runs || 0,
+  wickets: player.wickets || 0,
+  strikeRate: player.strikeRate || 0,
+  economy: player.economy || 0,
+});
 
 const serializeRoom = (roomDoc) => {
-  const room = typeof roomDoc.toObject === "function" ? roomDoc.toObject() : roomDoc;
-  const pool = room.playerPool || [];
-
-  const currentPlayer = room.currentPlayerId
-    ? pool.find((p) => p.playerId === room.currentPlayerId) || null
-    : null;
-
-  const highestBidderTeam = room.highestBidderTeamId
-    ? (room.teams || []).find((t) => t.teamId === room.highestBidderTeamId) || null
-    : null;
-
-  let available = 0;
-  let sold = 0;
-  let unsold = 0;
-  const upcomingPlayers = [];
-
-  for (const p of pool) {
-    if (p.status === "AVAILABLE") {
-      available += 1;
-      if (upcomingPlayers.length < 15) {
-        upcomingPlayers.push({
-          _id: p.playerId,
-          playerId: p.playerId,
-          name: p.name,
-          country: p.country,
-          role: p.role,
-          isOverseas: p.isOverseas,
-          basePrice: p.basePrice,
-          category: p.category,
-          setNumber: p.setNumber,
-        });
-      }
-    } else if (p.status === "SOLD") {
-      sold += 1;
-    } else if (p.status === "UNSOLD") {
-      unsold += 1;
-    }
-  }
+  const room = roomDoc.toObject ? roomDoc.toObject() : roomDoc;
 
   let secondsRemaining = 0;
-  if (room.status === "LIVE" && currentPlayer && room.timerEndsAt) {
+  if (room.status === "LIVE" && room.currentPlayer && room.timerEndsAt) {
     secondsRemaining = Math.max(
       0,
       Math.ceil((new Date(room.timerEndsAt).getTime() - Date.now()) / 1000)
@@ -293,171 +107,458 @@ const serializeRoom = (roomDoc) => {
     secondsRemaining = room.remainingTimeOnPause;
   }
 
-  const nextMinBid = currentPlayer ? getMinimumNextBid(room, currentPlayer) : 0;
+  const enrichedTeams = (room.roomTeams || []).map((t) => {
+    const squad = t.squad || [];
+    const overseasCount = squad.filter((p) => p.isOverseas).length;
+    const roleBreakdown = {
+      Batsman: 0,
+      Bowler: 0,
+      "All-Rounder": 0,
+      "Wicket-Keeper": 0,
+    };
+    for (const p of squad) {
+      if (roleBreakdown[p.role] !== undefined) roleBreakdown[p.role] += 1;
+    }
+    return {
+      ...t,
+      _id: String(t.teamId),
+      squadCount: squad.length,
+      overseasCount,
+      spentPurse: roundCr((t.totalPurse || room.totalBudget) - t.remainingPurse),
+      roleBreakdown,
+    };
+  });
+
+  const highestTeam = enrichedTeams.find(
+    (t) => String(t.teamId) === String(room.highestBidderTeamId)
+  );
+
+  const humanTeams = enrichedTeams.filter((t) => t.ownerUserId && !t.isBot);
 
   return {
-    roomCode: room.roomCode,
-    roomName: room.roomName,
-    mode: room.mode,
-    format: room.format,
-    isPublic: room.isPublic,
-    hostUserId: room.hostUserId,
-    hostName: room.hostName,
-    status: room.status,
-    currentPlayer: currentPlayer
-      ? { ...currentPlayer, _id: currentPlayer.playerId }
-      : null,
-    currentBid: room.currentBid,
-    highestBidder: highestBidderTeam
+    ...room,
+    roomTeams: enrichedTeams,
+    highestBidder: highestTeam
       ? {
-          _id: highestBidderTeam.teamId,
-          teamId: highestBidderTeam.teamId,
-          name: highestBidderTeam.name,
-          shortName: highestBidderTeam.shortName,
-          primaryColor: highestBidderTeam.primaryColor,
-          secondaryColor: highestBidderTeam.secondaryColor,
-          remainingPurse: highestBidderTeam.remainingPurse,
+          _id: highestTeam.teamId,
+          teamId: highestTeam.teamId,
+          name: highestTeam.name,
+          shortName: highestTeam.shortName,
+          primaryColor: highestTeam.primaryColor,
+          secondaryColor: highestTeam.secondaryColor,
         }
       : null,
-    bidCount: room.bidCount,
-    timerDuration: room.timerDuration,
-    resetTimerOnBid: room.resetTimerOnBid,
     secondsRemaining,
-    nextMinBid,
+    nextMinBid: getMinimumNextBid(room),
     bidIncrement: getBidIncrement(room.currentBid),
-    aiAutoBidEnabled: room.aiAutoBidEnabled,
-    autoAdvance: room.autoAdvance,
-    passedTeamIds: room.passedTeamIds || [],
-    bidHistory: room.bidHistory || [],
-    lastHammerResult: room.lastHammerResult || null,
-    roundNumber: room.roundNumber || 1,
-    canUndoLastHammer: Boolean(lastUndoByRoom.get(room.roomCode)),
+    canUndoLastHammer: Boolean(room.lastUndoSnapshot),
+    onlineCount: roomOnlineCounts.get(room.roomCode) || 0,
+    humanManagerCount: humanTeams.length,
     counts: {
-      available,
-      sold,
-      unsold,
-      total: pool.length,
+      available: (room.availablePlayerIds || []).length,
+      sold: room.soldCount || 0,
+      unsold: (room.unsoldPlayerIds || []).length,
+      total:
+        (room.availablePlayerIds || []).length +
+        (room.soldCount || 0) +
+        (room.unsoldPlayerIds || []).length +
+        (room.currentPlayer ? 1 : 0),
     },
-    upcomingPlayers,
-    teams: (room.teams || []).map(enrichRoomTeam),
   };
 };
 
-const emitRoomState = (room, event = "auction-state") => {
-  const payload = serializeRoom(room);
+const emitRoomState = (roomDoc, event = "room-state") => {
+  const payload = serializeRoom(roomDoc);
   if (ioInstance) {
-    ioInstance.to(room.roomCode).emit(event, payload);
-    if (event !== "auction-state") {
-      ioInstance.to(room.roomCode).emit("auction-state", payload);
+    ioInstance.to(`room:${payload.roomCode}`).emit(event, payload);
+    if (event !== "room-state") {
+      ioInstance.to(`room:${payload.roomCode}`).emit("room-state", payload);
     }
-    ioInstance.to(room.roomCode).emit("teams-updated", payload.teams);
   }
   return payload;
 };
 
-const setHumanTeamPresence = (roomCode, teamIds) => {
-  const code = String(roomCode || "MAIN").toUpperCase();
-  activeHumanTeamsByRoom.set(code, new Set(teamIds.map(String)));
+const clearRoomAITimer = (roomCode) => {
+  const key = String(roomCode).toUpperCase();
+  const t = roomAITimers.get(key);
+  if (t) {
+    clearTimeout(t);
+    roomAITimers.delete(key);
+  }
 };
 
-const getTeamAIMaxValuation = (roomCode, player, team) => {
+const getBotValuation = (roomCode, player, team) => {
   const key = `${roomCode}:${player.playerId}:${team.teamId}`;
-  if (aiValuations.has(key)) return aiValuations.get(key);
+  if (roomAIValuations.has(key)) return roomAIValuations.get(key);
 
-  const catMult =
-    player.category === "Marquee" ? 4.8 : player.category === "Capped" ? 2.8 : 2.1;
-  const jitter = 0.65 + Math.random() * 0.95;
-
-  // Boost slightly if team lacks this role
-  const roleCount = (team.players || []).filter((p) => p.role === player.role).length;
-  const needBoost = roleCount < 2 ? 1.2 : roleCount > 5 ? 0.75 : 1.0;
-
-  let target = player.basePrice * catMult * jitter * needBoost;
-  const purseCap = Math.max(0, team.remainingPurse * (team.remainingPurse > 45 ? 0.24 : 0.38));
-  target = Math.min(target, purseCap, 24);
-  target = Math.max(target, player.basePrice * (Math.random() > 0.28 ? 1.25 : 0.75));
-
-  const rounded = roundCr(target);
-  aiValuations.set(key, rounded);
+  const mult =
+    player.category === "Marquee" ? 4.2 : player.category === "Capped" ? 2.8 : 2.1;
+  const jitter = 0.65 + Math.random() * 0.9;
+  const cap = Math.max(0.5, team.remainingPurse * (team.remainingPurse > 45 ? 0.28 : 0.45));
+  const raw = Math.min(player.basePrice * mult * jitter, cap, 22);
+  const rounded = roundCr(Math.max(player.basePrice * (Math.random() > 0.25 ? 1.15 : 0.8), raw));
+  roomAIValuations.set(key, rounded);
   return rounded;
 };
 
-const isHumanControlledTeam = (room, team) => {
-  if (room.mode === "SOLO") {
-    return Boolean(team.claimedByUserId);
+const scheduleRoomAIBid = (roomDoc) => {
+  const roomCode = roomDoc.roomCode;
+  clearRoomAITimer(roomCode);
+
+  if (!roomDoc.aiAutoBidEnabled || roomDoc.status !== "LIVE" || !roomDoc.currentPlayer) {
+    return;
   }
-  const activeSet = activeHumanTeamsByRoom.get(room.roomCode);
-  return Boolean(activeSet && activeSet.has(team.teamId));
+
+  const delayMs = 1400 + Math.floor(Math.random() * 1400);
+  const handle = setTimeout(async () => {
+    try {
+      await withRoomLock(roomCode, async () => {
+        const room = await AuctionRoom.findOne({ roomCode });
+        if (!room || !room.aiAutoBidEnabled || room.status !== "LIVE" || !room.currentPlayer) {
+          return;
+        }
+
+        const nextBid = getMinimumNextBid(room);
+        const player = room.currentPlayer;
+
+        const eligibleBots = room.roomTeams.filter((team) => {
+          const isBotEligible = team.isBot || (!team.ownerUserId && room.playType === "solo");
+          if (!isBotEligible) return false;
+          if (String(room.highestBidderTeamId) === String(team.teamId)) return false;
+          if (team.remainingPurse < nextBid) return false;
+          if ((team.squad || []).length >= room.maxSquadSize) return false;
+          if (player.isOverseas) {
+            const osCount = (team.squad || []).filter((p) => p.isOverseas).length;
+            if (osCount >= room.maxOverseas) return false;
+          }
+          return nextBid <= getBotValuation(roomCode, player, team);
+        });
+
+        if (eligibleBots.length === 0) return;
+        const chosen = eligibleBots[Math.floor(Math.random() * eligibleBots.length)];
+        await placeRoomBidInternal(room, {
+          teamId: String(chosen.teamId),
+          amount: nextBid,
+          bidderName: `${chosen.shortName} AI`,
+          isAI: true,
+        });
+      });
+    } catch {
+      // Ignore transient AI errors
+    }
+  }, delayMs);
+
+  roomAITimers.set(roomCode, handle);
 };
 
-const getEligibleAITeams = (room, player, nextBid) => {
-  return (room.teams || []).filter((team) => {
-    if (isHumanControlledTeam(room, team)) return false;
-    if (room.highestBidderTeamId === team.teamId) return false;
-    if ((room.passedTeamIds || []).includes(team.teamId)) return false;
-    if (team.remainingPurse < nextBid) return false;
-    if ((team.players || []).length >= (team.maxSquadSize || 25)) return false;
+const createRoom = async ({
+  mode = "mega",
+  playType = "multiplayer",
+  isPublic = true,
+  title = "",
+  hostUserId = null,
+  hostName = "Host",
+  teamId = null,
+  timerDuration = 20,
+  preferredCode = null,
+  autoFillBots = false,
+  autoStart = false,
+}) => {
+  const cfg = MODE_CONFIG[mode] || MODE_CONFIG.mega;
 
-    if (player.isOverseas) {
-      const ov = (team.players || []).filter((p) => p.isOverseas).length;
-      if (ov >= (team.maxOverseas || 8)) return false;
+  let roomCode = preferredCode ? String(preferredCode).toUpperCase().trim() : generateRoomCode();
+  while (await AuctionRoom.exists({ roomCode })) {
+    roomCode = generateRoomCode();
+  }
+
+  const [teams, players] = await Promise.all([
+    Team.find().sort({ shortName: 1 }),
+    Player.find().sort({ setNumber: 1, basePrice: -1, name: 1 }),
+  ]);
+
+  if (teams.length === 0) {
+    throw createServiceError("No franchises found in database. Run seed first.", 500);
+  }
+
+  const roomTeams = teams.map((t) => {
+    const isClaimedByHost = teamId && String(t._id) === String(teamId);
+    const shouldBeBot = !isClaimedByHost && (playType === "solo" || autoFillBots);
+    return {
+      teamId: t._id,
+      name: t.name,
+      shortName: t.shortName,
+      city: t.city,
+      primaryColor: t.primaryColor,
+      secondaryColor: t.secondaryColor,
+      totalPurse: cfg.totalBudget,
+      remainingPurse: cfg.totalBudget,
+      ownerUserId: isClaimedByHost ? hostUserId : shouldBeBot ? `bot_${t.shortName}` : null,
+      ownerName: isClaimedByHost ? hostName : shouldBeBot ? `${t.shortName} Bot` : null,
+      isBot: shouldBeBot,
+      squad: [],
+    };
+  });
+
+  const room = await AuctionRoom.create({
+    roomCode,
+    title: title.trim() || `${cfg.label} • #${roomCode}`,
+    mode,
+    playType,
+    isPublic: playType === "solo" ? false : Boolean(isPublic),
+    hostUserId,
+    hostName,
+    status: "WAITING",
+    totalBudget: cfg.totalBudget,
+    maxSquadSize: cfg.maxSquadSize,
+    maxOverseas: cfg.maxOverseas,
+    roomTeams,
+    availablePlayerIds: players.map((p) => p._id),
+    unsoldPlayerIds: [],
+    timerDuration: Math.max(5, Math.min(120, Number(timerDuration) || 20)),
+    aiAutoBidEnabled: playType === "solo" || autoFillBots,
+  });
+
+  if (autoStart) {
+    return startRoomAuction(roomCode, hostUserId);
+  }
+
+  return serializeRoom(room);
+};
+
+const getRoom = async (roomCode) => {
+  const code = String(roomCode).toUpperCase().trim();
+  const room = await AuctionRoom.findOne({ roomCode: code });
+  if (!room) {
+    throw createServiceError(`Auction room #${code} not found`, 404);
+  }
+  return serializeRoom(room);
+};
+
+const getPublicRoomsAndStats = async () => {
+  const [publicRooms, totalRooms, allRooms] = await Promise.all([
+    AuctionRoom.find({
+      isPublic: true,
+      status: { $in: ["WAITING", "LIVE", "PAUSED"] },
+    })
+      .sort({ updatedAt: -1 })
+      .limit(12),
+    AuctionRoom.countDocuments(),
+    AuctionRoom.find({}, "soldCount bidCount status"),
+  ]);
+
+  let totalPlayersSold = 0;
+  let totalBidsPlaced = 0;
+  let liveCount = 0;
+  for (const r of allRooms) {
+    totalPlayersSold += r.soldCount || 0;
+    totalBidsPlaced += r.bidCount || 0;
+    if (r.status === "LIVE" || r.status === "WAITING") liveCount += 1;
+  }
+
+  return {
+    rooms: publicRooms.map((r) => ({
+      roomCode: r.roomCode,
+      title: r.title,
+      mode: r.mode,
+      status: r.status,
+      hostName: r.hostName,
+      totalBudget: r.totalBudget,
+      humanTeams: (r.roomTeams || []).filter((t) => t.ownerUserId && !t.isBot).length,
+      botTeams: (r.roomTeams || []).filter((t) => t.isBot).length,
+      soldCount: r.soldCount || 0,
+      availableCount: (r.availablePlayerIds || []).length,
+      onlineCount: roomOnlineCounts.get(r.roomCode) || 0,
+      updatedAt: r.updatedAt,
+    })),
+    stats: {
+      totalRooms,
+      activeRooms: liveCount,
+      totalPlayersSold,
+      totalBidsPlaced,
+    },
+  };
+};
+
+const claimTeam = (roomCode, { teamId, userId, userName }) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    const target = room.roomTeams.find((t) => String(t.teamId) === String(teamId));
+    if (!target) throw createServiceError("Franchise not found in room", 404);
+
+    if (target.ownerUserId && !target.isBot && target.ownerUserId !== userId) {
+      throw createServiceError(
+        `${target.shortName} is already claimed by ${target.ownerName}`,
+        409
+      );
     }
 
-    const maxVal = getTeamAIMaxValuation(room.roomCode, player, team);
-    return nextBid <= maxVal;
+    // Release any team previously held by this user in the same room
+    for (const t of room.roomTeams) {
+      if (t.ownerUserId === userId && !t.isBot && String(t.teamId) !== String(teamId)) {
+        t.ownerUserId = null;
+        t.ownerName = null;
+      }
+    }
+
+    target.ownerUserId = userId;
+    target.ownerName = userName || "Manager";
+    target.isBot = false;
+
+    await room.save();
+    return emitRoomState(room);
   });
+
+const fillEmptyTeamsWithBots = (roomCode) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    for (const t of room.roomTeams) {
+      if (!t.ownerUserId) {
+        t.ownerUserId = `bot_${t.shortName}`;
+        t.ownerName = `${t.shortName} Bot`;
+        t.isBot = true;
+      }
+    }
+    room.aiAutoBidEnabled = true;
+    await room.save();
+    return emitRoomState(room);
+  });
+
+const bringNextPlayerInternal = async (room, { playerId = null, role = null } = {}) => {
+  if (room.currentPlayer) {
+    throw createServiceError("Resolve the current player before bringing the next", 400);
+  }
+  if ((room.availablePlayerIds || []).length === 0) {
+    room.status = "COMPLETED";
+    await room.save();
+    throw createServiceError("No available players remaining in this room", 400);
+  }
+
+  let chosenPlayer = null;
+  if (playerId) {
+    const existsInPool = room.availablePlayerIds.some(
+      (id) => String(id) === String(playerId)
+    );
+    if (!existsInPool) {
+      throw createServiceError("Selected player is not in the available pool", 400);
+    }
+    chosenPlayer = await Player.findById(playerId);
+  } else {
+    const filter = { _id: { $in: room.availablePlayerIds } };
+    if (role) filter.role = role;
+    chosenPlayer = await Player.findOne(filter).sort({
+      setNumber: 1,
+      basePrice: -1,
+      name: 1,
+    });
+  }
+
+  if (!chosenPlayer) {
+    throw createServiceError("No matching available player found", 404);
+  }
+
+  room.availablePlayerIds = room.availablePlayerIds.filter(
+    (id) => String(id) !== String(chosenPlayer._id)
+  );
+  room.currentPlayer = toPlayerSnapshot(chosenPlayer);
+  room.currentBid = roundCr(chosenPlayer.basePrice);
+  room.highestBidderTeamId = null;
+  room.highestBidderShortName = null;
+  room.bidCount = 0;
+  room.bidHistory = [];
+  room.passedTeamIds = [];
+  room.remainingTimeOnPause = null;
+  room.status = "LIVE";
+  room.timerEndsAt = new Date(Date.now() + room.timerDuration * 1000);
+  await room.save();
+
+  const payload = emitRoomState(room, "player-on-block");
+  scheduleRoomAIBid(room);
+  return payload;
 };
 
-const placeBidInternal = (room, { teamId, amount, bidderName = "Franchise Owner", isAI = false }) => {
-  if (room.status !== "LIVE") {
-    throw createServiceError("Auction is not currently live", 400);
-  }
-  const player = (room.playerPool || []).find((p) => p.playerId === room.currentPlayerId);
-  if (!player || player.status !== "IN_AUCTION") {
-    throw createServiceError("No active player on the block", 400);
+const startRoomAuction = (roomCode) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    if (room.currentPlayer) {
+      room.status = "LIVE";
+      if (!room.timerEndsAt) {
+        room.timerEndsAt = new Date(Date.now() + room.timerDuration * 1000);
+      }
+      await room.save();
+      const payload = emitRoomState(room);
+      scheduleRoomAIBid(room);
+      return payload;
+    }
+
+    return bringNextPlayerInternal(room);
+  });
+
+const bringNextPlayer = (roomCode, opts = {}) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    return bringNextPlayerInternal(room, opts);
+  });
+
+const placeRoomBidInternal = async (
+  room,
+  { teamId, amount, bidderName = "Manager", isAI = false }
+) => {
+  if (room.status !== "LIVE" || !room.currentPlayer) {
+    throw createServiceError("Auction lot is not currently live", 400);
   }
 
-  const team = (room.teams || []).find((t) => t.teamId === String(teamId));
-  if (!team) {
-    throw createServiceError("Franchise not found in this room", 404);
-  }
+  const team = room.roomTeams.find((t) => String(t.teamId) === String(teamId));
+  if (!team) throw createServiceError("Franchise not found in room", 404);
 
-  if (room.highestBidderTeamId === team.teamId) {
+  if (String(room.highestBidderTeamId) === String(team.teamId)) {
     throw createServiceError("Your franchise already holds the highest bid", 400);
   }
 
-  if ((team.players || []).length >= (team.maxSquadSize || 25)) {
-    throw createServiceError("Squad full (max 25 players)", 400);
+  if ((team.squad || []).length >= room.maxSquadSize) {
+    throw createServiceError(`Squad limit (${room.maxSquadSize}) reached`, 400);
   }
 
-  if (player.isOverseas) {
-    const ov = (team.players || []).filter((p) => p.isOverseas).length;
-    if (ov >= (team.maxOverseas || 8)) {
-      throw createServiceError("Overseas quota full (max 8 overseas players)", 400);
+  if (room.currentPlayer.isOverseas) {
+    const osCount = (team.squad || []).filter((p) => p.isOverseas).length;
+    if (osCount >= room.maxOverseas) {
+      throw createServiceError(`Overseas limit (${room.maxOverseas}) reached`, 400);
     }
   }
 
-  const minNext = getMinimumNextBid(room, player);
+  const minNext = getMinimumNextBid(room);
   const bidAmount = amount !== undefined && amount !== null ? roundCr(amount) : minNext;
-
   if (!Number.isFinite(bidAmount) || bidAmount < minNext) {
-    throw createServiceError(`Minimum valid bid is ₹${minNext.toFixed(2)} Cr`, 400);
+    throw createServiceError(`Minimum bid is ₹${minNext.toFixed(2)} Cr`, 400);
   }
 
   if (team.remainingPurse < bidAmount) {
     throw createServiceError(
-      `Insufficient purse! Remaining: ₹${team.remainingPurse.toFixed(2)} Cr`,
+      `Insufficient purse (₹${team.remainingPurse.toFixed(2)} Cr left)`,
       400
     );
   }
 
   room.currentBid = bidAmount;
-  room.highestBidderTeamId = team.teamId;
+  room.highestBidderTeamId = String(team.teamId);
+  room.highestBidderShortName = team.shortName;
   room.bidCount += 1;
-  // Clear pass flag for other teams? Keep passedTeamIds so passed teams stay passed on this lot
+  room.passedTeamIds = (room.passedTeamIds || []).filter(
+    (id) => id !== String(team.teamId)
+  );
 
   room.bidHistory.unshift({
-    teamId: team.teamId,
+    teamId: String(team.teamId),
     teamName: team.name,
     teamShortName: team.shortName,
     teamColor: team.primaryColor,
@@ -466,133 +567,63 @@ const placeBidInternal = (room, { teamId, amount, bidderName = "Franchise Owner"
     isAI,
     timestamp: new Date(),
   });
-  if (room.bidHistory.length > 50) {
-    room.bidHistory = room.bidHistory.slice(0, 50);
+  if (room.bidHistory.length > 40) {
+    room.bidHistory = room.bidHistory.slice(0, 40);
   }
 
-  const minEndsAt = Date.now() + (room.resetTimerOnBid || 8) * 1000;
-  const curEndsAt = room.timerEndsAt ? new Date(room.timerEndsAt).getTime() : 0;
-  if (curEndsAt < minEndsAt) {
-    room.timerEndsAt = new Date(minEndsAt);
+  const minEnds = Date.now() + room.resetTimerOnBid * 1000;
+  const curEnds = room.timerEndsAt ? new Date(room.timerEndsAt).getTime() : 0;
+  if (curEnds < minEnds) {
+    room.timerEndsAt = new Date(minEnds);
   }
 
-  return { player, team };
+  await room.save();
+  const payload = emitRoomState(room, "bid-placed");
+  scheduleRoomAIBid(room);
+  return payload;
 };
 
-const scheduleAIBid = (roomCode) => {
-  const code = String(roomCode).toUpperCase();
-  clearAITimer(code);
+const placeBid = (roomCode, bidArgs) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    return placeRoomBidInternal(room, bidArgs);
+  });
 
-  const delayMs = 1400 + Math.floor(Math.random() * 1600);
-  const timer = setTimeout(async () => {
-    try {
-      await withRoomLock(code, async () => {
-        const room = await AuctionRoom.findOne({ roomCode: code });
-        if (
-          !room ||
-          !room.aiAutoBidEnabled ||
-          room.status !== "LIVE" ||
-          !room.currentPlayerId
-        ) {
-          return;
-        }
-
-        const player = room.playerPool.find((p) => p.playerId === room.currentPlayerId);
-        if (!player || player.status !== "IN_AUCTION") return;
-
-        const nextBid = getMinimumNextBid(room, player);
-        const eligible = getEligibleAITeams(room, player, nextBid);
-        if (eligible.length === 0) return;
-
-        const chosen = eligible[Math.floor(Math.random() * eligible.length)];
-        placeBidInternal(room, {
-          teamId: chosen.teamId,
-          amount: nextBid,
-          bidderName: `${chosen.shortName} AI Desk`,
-          isAI: true,
-        });
-
-        await room.save();
-        emitRoomState(room, "bid-placed");
-        scheduleAIBid(code);
-      });
-    } catch {
-      // Ignore transient conflicts
-    }
-  }, delayMs);
-
-  aiTimers.set(code, timer);
-};
-
-const scheduleAutoAdvance = (roomCode) => {
-  const code = String(roomCode).toUpperCase();
-  if (autoAdvanceTimers.has(code)) {
-    clearTimeout(autoAdvanceTimers.get(code));
-    autoAdvanceTimers.delete(code);
+const finalizeCurrentLotInternal = async (room, forcedStatus = null, autoAdvance = false) => {
+  clearRoomAITimer(room.roomCode);
+  if (!room.currentPlayer) {
+    throw createServiceError("No player currently on the block", 400);
   }
 
-  const timer = setTimeout(async () => {
-    try {
-      await bringNextPlayer(code, {});
-    } catch {
-      // No players left or auction paused
-    }
-  }, 2400);
-
-  autoAdvanceTimers.set(code, timer);
-};
-
-const finalizeCurrentPlayerInternal = async (room, forcedStatus = null) => {
-  clearAITimer(room.roomCode);
-
-  const player = room.playerPool.find((p) => p.playerId === room.currentPlayerId);
-  if (!player) {
-    room.currentPlayerId = null;
-    await room.save();
-    throw createServiceError("Active player record not found", 404);
-  }
-
+  const player = room.currentPlayer.toObject
+    ? room.currentPlayer.toObject()
+    : { ...room.currentPlayer };
   let hammerResult;
 
   if (room.highestBidderTeamId && forcedStatus !== "UNSOLD") {
-    const winningTeam = room.teams.find((t) => t.teamId === room.highestBidderTeamId);
-    if (!winningTeam) {
-      throw createServiceError("Winning team not found", 404);
-    }
+    const winningTeam = room.roomTeams.find(
+      (t) => String(t.teamId) === String(room.highestBidderTeamId)
+    );
+    if (!winningTeam) throw createServiceError("Winning team not found", 404);
 
     const finalPrice = roundCr(room.currentBid);
-    lastUndoByRoom.set(room.roomCode, {
-      playerId: player.playerId,
-      teamId: winningTeam.teamId,
-      price: finalPrice,
-      type: "SOLD",
-    });
-
-    player.status = "SOLD";
-    player.soldToTeamId = winningTeam.teamId;
-    player.soldToShortName = winningTeam.shortName;
-    player.soldToColor = winningTeam.primaryColor;
-    player.soldPrice = finalPrice;
-
-    winningTeam.players.push({
-      playerId: player.playerId,
-      name: player.name,
-      country: player.country,
-      role: player.role,
-      isOverseas: player.isOverseas,
-      category: player.category,
-      basePrice: player.basePrice,
+    winningTeam.squad.push({
+      ...player,
       soldPrice: finalPrice,
-      isRetained: false,
-      iplMatches: player.iplMatches,
-      runs: player.runs,
-      wickets: player.wickets,
-      strikeRate: player.strikeRate,
-      economy: player.economy,
     });
     winningTeam.remainingPurse = roundCr(
       Math.max(0, winningTeam.remainingPurse - finalPrice)
     );
+    room.soldCount = (room.soldCount || 0) + 1;
+
+    room.lastUndoSnapshot = {
+      type: "SOLD",
+      player,
+      teamId: String(winningTeam.teamId),
+      price: finalPrice,
+    };
 
     hammerResult = {
       playerId: player.playerId,
@@ -600,7 +631,7 @@ const finalizeCurrentPlayerInternal = async (room, forcedStatus = null) => {
       playerRole: player.role,
       playerCountry: player.country,
       status: "SOLD",
-      teamId: winningTeam.teamId,
+      teamId: String(winningTeam.teamId),
       teamName: winningTeam.name,
       teamShortName: winningTeam.shortName,
       teamColor: winningTeam.primaryColor,
@@ -608,18 +639,13 @@ const finalizeCurrentPlayerInternal = async (room, forcedStatus = null) => {
       timestamp: new Date(),
     };
   } else {
-    lastUndoByRoom.set(room.roomCode, {
-      playerId: player.playerId,
+    room.unsoldPlayerIds.push(player.playerId);
+    room.lastUndoSnapshot = {
+      type: "UNSOLD",
+      player,
       teamId: null,
       price: 0,
-      type: "UNSOLD",
-    });
-
-    player.status = "UNSOLD";
-    player.soldToTeamId = null;
-    player.soldToShortName = null;
-    player.soldToColor = null;
-    player.soldPrice = null;
+    };
 
     hammerResult = {
       playerId: player.playerId,
@@ -636,648 +662,488 @@ const finalizeCurrentPlayerInternal = async (room, forcedStatus = null) => {
     };
   }
 
-  const remainingAvailable = room.playerPool.filter(
-    (p) => p.status === "AVAILABLE"
-  ).length;
-
-  room.currentPlayerId = null;
+  room.currentPlayer = null;
   room.currentBid = 0;
   room.highestBidderTeamId = null;
-  room.bidCount = 0;
+  room.highestBidderShortName = null;
+  room.bidHistory = [];
+  room.passedTeamIds = [];
   room.timerEndsAt = null;
   room.remainingTimeOnPause = null;
-  room.passedTeamIds = [];
-  room.bidHistory = [];
   room.lastHammerResult = hammerResult;
-  room.status = remainingAvailable === 0 ? "COMPLETED" : "WAITING";
 
-  liveRoomCodes.delete(room.roomCode);
+  // Check if room is complete (all squads full or no available players left)
+  const allFull = room.roomTeams.every(
+    (t) => (t.squad || []).length >= room.maxSquadSize
+  );
+  if (allFull || room.availablePlayerIds.length === 0) {
+    room.status = "COMPLETED";
+    room.scoutReport = generateScoutReport(room);
+  } else {
+    room.status = "WAITING";
+  }
+
   await room.save();
-
-  const payload = serializeRoom(room);
+  const payload = emitRoomState(room, "player-hammer");
   if (ioInstance) {
-    ioInstance.to(room.roomCode).emit("player-hammer", {
+    ioInstance.to(`room:${room.roomCode}`).emit("hammer-banner", {
       hammerResult,
-      auctionState: payload,
+      roomState: payload,
     });
-    ioInstance.to(room.roomCode).emit("auction-state", payload);
-    ioInstance.to(room.roomCode).emit("teams-updated", payload.teams);
   }
 
-  if (room.autoAdvance && remainingAvailable > 0) {
-    scheduleAutoAdvance(room.roomCode);
+  if (autoAdvance && room.status === "WAITING") {
+    return bringNextPlayerInternal(room);
   }
 
-  return { hammerResult, auctionState: payload };
+  return { hammerResult, roomState: payload };
 };
 
-const bringNextPlayer = (roomCode = "MAIN", { playerId = null, role = null, category = null } = {}) =>
+const hammerCurrentPlayer = (roomCode, { forcedStatus = null, autoAdvance = false } = {}) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-
-    if (room.currentPlayerId) {
-      throw createServiceError("Finish the current player before bringing the next one", 400);
-    }
-
-    let nextPlayer = null;
-    const pool = room.playerPool || [];
-
-    if (playerId) {
-      nextPlayer = pool.find((p) => p.playerId === String(playerId));
-      if (!nextPlayer) throw createServiceError("Selected player not found", 404);
-      if (nextPlayer.status !== "AVAILABLE") {
-        throw createServiceError(`${nextPlayer.name} is ${nextPlayer.status}`, 400);
-      }
-    } else {
-      const candidates = pool.filter((p) => {
-        if (p.status !== "AVAILABLE") return false;
-        if (role && p.role !== role) return false;
-        if (category && p.category !== category) return false;
-        return true;
-      });
-      candidates.sort(
-        (a, b) =>
-          (a.setNumber || 1) - (b.setNumber || 1) ||
-          b.basePrice - a.basePrice ||
-          a.name.localeCompare(b.name)
-      );
-      nextPlayer = candidates[0] || null;
-      if (!nextPlayer) {
-        throw createServiceError("No available players remaining", 404);
-      }
-    }
-
-    nextPlayer.status = "IN_AUCTION";
-    room.status = "LIVE";
-    room.currentPlayerId = nextPlayer.playerId;
-    room.currentBid = roundCr(nextPlayer.basePrice);
-    room.highestBidderTeamId = null;
-    room.bidCount = 0;
-    room.passedTeamIds = [];
-    room.bidHistory = [];
-    room.remainingTimeOnPause = null;
-    room.timerEndsAt = new Date(Date.now() + (room.timerDuration || 15) * 1000);
-
-    await room.save();
-    liveRoomCodes.add(room.roomCode);
-
-    const payload = emitRoomState(room, "player-on-block");
-    if (room.aiAutoBidEnabled) {
-      scheduleAIBid(room.roomCode);
-    }
-    return payload;
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    return finalizeCurrentLotInternal(room, forcedStatus, autoAdvance);
   });
 
-const startRoomAuction = (roomCode = "MAIN") =>
+const passCurrentLot = (roomCode, { teamId }) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    if (room.currentPlayerId && room.status === "PAUSED") {
-      room.status = "LIVE";
-      room.timerEndsAt = new Date(
-        Date.now() + (room.remainingTimeOnPause || room.timerDuration || 15) * 1000
-      );
-      room.remainingTimeOnPause = null;
-      await room.save();
-      liveRoomCodes.add(room.roomCode);
-      if (room.aiAutoBidEnabled) scheduleAIBid(room.roomCode);
-      return emitRoomState(room, "auction-state");
-    }
-    if (room.currentPlayerId) {
-      return serializeRoom(room);
-    }
-    return null;
-  }).then((res) => {
-    if (res) return res;
-    return bringNextPlayer(roomCode, {});
-  });
-
-const createRoom = async ({
-  roomName,
-  mode = "MULTIPLAYER",
-  format = "MEGA",
-  isPublic = true,
-  timerDuration = 15,
-  aiAutoBidEnabled,
-  autoAdvance = true,
-  hostUserId = null,
-  hostName = "Host",
-  selectedTeamId = null,
-} = {}) => {
-  const cleanMode = mode === "SOLO" ? "SOLO" : "MULTIPLAYER";
-  const cleanFormat = format === "MINI" ? "MINI" : "MEGA";
-  const prefix = cleanMode === "SOLO" ? "SOL" : "IPL";
-  const roomCode = await generateRoomCode(prefix);
-
-  const { teams, playerPool } = await buildRoomSnapshotFromCatalog(cleanFormat);
-
-  if (selectedTeamId) {
-    const targetTeam = teams.find((t) => t.teamId === String(selectedTeamId));
-    if (targetTeam) {
-      targetTeam.claimedByUserId = hostUserId ? String(hostUserId) : "solo-player";
-      targetTeam.claimedByName = hostName || "Manager";
-    }
-  }
-
-  const aiFlag =
-    aiAutoBidEnabled !== undefined
-      ? Boolean(aiAutoBidEnabled)
-      : cleanMode === "SOLO";
-
-  const room = await AuctionRoom.create({
-    roomCode,
-    roomName:
-      (roomName && roomName.trim()) ||
-      `${cleanMode === "SOLO" ? "Solo" : "Live"} IPL ${cleanFormat === "MINI" ? "Mini" : "Mega"} Auction`,
-    mode: cleanMode,
-    format: cleanFormat,
-    isPublic: cleanMode === "SOLO" ? false : Boolean(isPublic),
-    hostUserId: hostUserId ? String(hostUserId) : null,
-    hostName: hostName || "Host",
-    status: "WAITING",
-    timerDuration: Math.min(45, Math.max(5, Number(timerDuration) || 15)),
-    resetTimerOnBid: Math.min(15, Math.max(4, Math.round((Number(timerDuration) || 15) / 2))),
-    aiAutoBidEnabled: aiFlag,
-    autoAdvance: Boolean(autoAdvance),
-    teams,
-    playerPool,
-  });
-
-  // Auto-start immediately in SOLO mode so user lands directly in live action!
-  if (cleanMode === "SOLO") {
-    await bringNextPlayer(room.roomCode, {});
-    const updated = await getRoomOrThrow(room.roomCode);
-    return serializeRoom(updated);
-  }
-
-  return serializeRoom(room);
-};
-
-const listPublicRooms = async () => {
-  await getOrCreateMainRoom();
-  const rooms = await AuctionRoom.find({ isPublic: true })
-    .sort({ updatedAt: -1 })
-    .limit(20);
-
-  return rooms.map((r) => {
-    const pool = r.playerPool || [];
-    const activeSet = activeHumanTeamsByRoom.get(r.roomCode);
-    return {
-      roomCode: r.roomCode,
-      roomName: r.roomName,
-      mode: r.mode,
-      format: r.format,
-      status: r.status,
-      hostName: r.hostName,
-      aiAutoBidEnabled: r.aiAutoBidEnabled,
-      roundNumber: r.roundNumber,
-      counts: {
-        available: pool.filter((p) => p.status === "AVAILABLE").length,
-        sold: pool.filter((p) => p.status === "SOLD").length,
-        unsold: pool.filter((p) => p.status === "UNSOLD").length,
-        total: pool.length,
-      },
-      claimedTeamsCount: (r.teams || []).filter((t) => t.claimedByUserId).length,
-      onlineTeamsCount: activeSet ? activeSet.size : 0,
-      updatedAt: r.updatedAt,
-    };
-  });
-};
-
-const claimTeamInRoom = (roomCode, { teamId, userId, userName }) =>
-  withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    const target = room.teams.find((t) => t.teamId === String(teamId));
-    if (!target) throw createServiceError("Franchise not found in this room", 404);
-
-    // Clear previous claim by this user in the room
-    for (const t of room.teams) {
-      if (t.claimedByUserId && t.claimedByUserId === String(userId)) {
-        t.claimedByUserId = null;
-        t.claimedByName = null;
-      }
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    if (room.status !== "LIVE" || !room.currentPlayer) {
+      throw createServiceError("No live player to pass", 400);
     }
 
-    target.claimedByUserId = String(userId);
-    target.claimedByName = userName || "Franchise Owner";
-
-    await room.save();
-    return emitRoomState(room, "auction-state");
-  });
-
-const placeBid = (roomCode = "MAIN", bidParams) =>
-  withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    placeBidInternal(room, bidParams);
-    await room.save();
-    const payload = emitRoomState(room, "bid-placed");
-    if (room.aiAutoBidEnabled) {
-      scheduleAIBid(room.roomCode);
-    }
-    return payload;
-  });
-
-const passCurrentLot = (roomCode = "MAIN", { teamId }) =>
-  withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    if (room.status !== "LIVE" || !room.currentPlayerId) {
-      throw createServiceError("No active player to pass", 400);
+    const tId = String(teamId);
+    if (String(room.highestBidderTeamId) === tId) {
+      throw createServiceError("Highest bidder cannot pass their own bid", 400);
     }
 
-    if (room.highestBidderTeamId === String(teamId)) {
-      throw createServiceError("You are currently the highest bidder!", 400);
+    if (!room.passedTeamIds.includes(tId)) {
+      room.passedTeamIds.push(tId);
     }
 
-    if (!room.passedTeamIds.includes(String(teamId))) {
-      room.passedTeamIds.push(String(teamId));
-    }
-
-    // Check if all human teams in room have passed (or SOLO mode)
-    const humanTeams = (room.teams || []).filter((t) => isHumanControlledTeam(room, t));
+    const humanTeams = room.roomTeams.filter(
+      (t) => t.ownerUserId && !t.isBot && String(t.teamId) !== String(room.highestBidderTeamId)
+    );
     const allHumansPassed =
-      room.mode === "SOLO" ||
-      (humanTeams.length > 0 &&
-        humanTeams.every(
-          (t) =>
-            room.passedTeamIds.includes(t.teamId) ||
-            room.highestBidderTeamId === t.teamId
-        ));
+      humanTeams.length > 0 &&
+      humanTeams.every((t) => room.passedTeamIds.includes(String(t.teamId)));
 
     if (allHumansPassed) {
-      clearAITimer(room.roomCode);
-      const player = room.playerPool.find((p) => p.playerId === room.currentPlayerId);
+      // If AI bots are enabled and nobody bid yet, let bots settle quickly OR settle directly
+      if (room.aiAutoBidEnabled && !room.highestBidderTeamId) {
+        await runFastForwardBotsOnLot(room);
+      }
+      return finalizeCurrentLotInternal(room, null, room.playType === "solo");
+    }
 
-      // Fast-forward AI battle if AI is enabled!
-      if (room.aiAutoBidEnabled && player) {
-        let safetySteps = 0;
-        while (safetySteps < 20) {
-          safetySteps += 1;
-          const nextBid = getMinimumNextBid(room, player);
-          const eligible = getEligibleAITeams(room, player, nextBid);
-          if (eligible.length === 0) break;
+    await room.save();
+    return emitRoomState(room);
+  });
 
-          // If only 1 AI team wants it and it already leads, stop
-          if (eligible.length === 1 && room.highestBidderTeamId === eligible[0].teamId) {
-            break;
-          }
+const runFastForwardBotsOnLot = async (room) => {
+  const player = room.currentPlayer;
+  if (!player) return;
 
-          const chosen = eligible[Math.floor(Math.random() * eligible.length)];
-          placeBidInternal(room, {
-            teamId: chosen.teamId,
-            amount: nextBid,
-            bidderName: `${chosen.shortName} AI Desk`,
-            isAI: true,
-          });
-        }
+  // Simulate realistic bot bidding war rounds instantaneously
+  let safety = 0;
+  while (safety < 18) {
+    safety += 1;
+    const nextBid = getMinimumNextBid(room);
+    const eligible = room.roomTeams.filter((team) => {
+      if (!team.isBot && team.ownerUserId) return false;
+      if (String(room.highestBidderTeamId) === String(team.teamId)) return false;
+      if (team.remainingPurse < nextBid) return false;
+      if ((team.squad || []).length >= room.maxSquadSize) return false;
+      if (player.isOverseas) {
+        const os = (team.squad || []).filter((p) => p.isOverseas).length;
+        if (os >= room.maxOverseas) return false;
+      }
+      return nextBid <= getBotValuation(room.roomCode, player, team);
+    });
+    if (eligible.length === 0) break;
+    const chosen = eligible[Math.floor(Math.random() * eligible.length)];
+    room.currentBid = nextBid;
+    room.highestBidderTeamId = String(chosen.teamId);
+    room.highestBidderShortName = chosen.shortName;
+    room.bidCount += 1;
+    room.bidHistory.unshift({
+      teamId: String(chosen.teamId),
+      teamName: chosen.name,
+      teamShortName: chosen.shortName,
+      teamColor: chosen.primaryColor,
+      amount: nextBid,
+      bidderName: `${chosen.shortName} AI`,
+      isAI: true,
+      timestamp: new Date(),
+    });
+  }
+};
+
+const fastForwardCurrentLot = (roomCode) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    if (!room.currentPlayer) {
+      const nextState = await bringNextPlayerInternal(room);
+      return { hammerResult: null, roomState: nextState };
+    }
+    if (room.aiAutoBidEnabled) {
+      await runFastForwardBotsOnLot(room);
+    }
+    const result = await finalizeCurrentLotInternal(room, null, true);
+    return result?.roomState ? result : { hammerResult: null, roomState: result };
+  });
+
+const simulateRemainingLots = (roomCode, maxLots = 15) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    clearRoomAITimer(code);
+
+    let processed = 0;
+    while (processed < maxLots) {
+      if (!room.currentPlayer) {
+        if ((room.availablePlayerIds || []).length === 0) break;
+        const nextP = await Player.findOne({
+          _id: { $in: room.availablePlayerIds },
+        }).sort({ setNumber: 1, basePrice: -1, name: 1 });
+        if (!nextP) break;
+        room.availablePlayerIds = room.availablePlayerIds.filter(
+          (id) => String(id) !== String(nextP._id)
+        );
+        room.currentPlayer = toPlayerSnapshot(nextP);
+        room.currentBid = roundCr(nextP.basePrice);
+        room.highestBidderTeamId = null;
+        room.highestBidderShortName = null;
       }
 
-      return finalizeCurrentPlayerInternal(room);
+      await runFastForwardBotsOnLot(room);
+      const player = room.currentPlayer.toObject
+        ? room.currentPlayer.toObject()
+        : { ...room.currentPlayer };
+      if (room.highestBidderTeamId) {
+        const winner = room.roomTeams.find(
+          (t) => String(t.teamId) === String(room.highestBidderTeamId)
+        );
+        if (winner) {
+          const price = roundCr(room.currentBid);
+          winner.squad.push({ ...player, soldPrice: price });
+          winner.remainingPurse = roundCr(Math.max(0, winner.remainingPurse - price));
+          room.soldCount += 1;
+        }
+      } else {
+        room.unsoldPlayerIds.push(player.playerId);
+      }
+
+      room.currentPlayer = null;
+      room.currentBid = 0;
+      room.highestBidderTeamId = null;
+      room.highestBidderShortName = null;
+      room.bidHistory = [];
+      processed += 1;
+
+      const allFull = room.roomTeams.every(
+        (t) => (t.squad || []).length >= room.maxSquadSize
+      );
+      if (allFull) break;
     }
 
+    const allFull = room.roomTeams.every(
+      (t) => (t.squad || []).length >= room.maxSquadSize
+    );
+    if (allFull || room.availablePlayerIds.length === 0) {
+      room.status = "COMPLETED";
+      room.scoutReport = generateScoutReport(room);
+    } else {
+      room.status = "WAITING";
+    }
+    room.timerEndsAt = null;
     await room.save();
-    return emitRoomState(room, "auction-state");
+
+    return emitRoomState(room);
   });
 
-const hammerCurrentPlayer = (roomCode = "MAIN", forcedStatus = null) =>
+const finishAuctionEarly = (roomCode) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    if (!room.currentPlayerId) {
-      throw createServiceError("No player is currently on the block", 400);
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    clearRoomAITimer(code);
+
+    if (room.currentPlayer) {
+      await finalizeCurrentLotInternal(room, null, false);
     }
-    return finalizeCurrentPlayerInternal(room, forcedStatus);
+    room.status = "COMPLETED";
+    room.timerEndsAt = null;
+    room.scoutReport = generateScoutReport(room);
+    await room.save();
+    return emitRoomState(room);
   });
 
-const pauseAuction = (roomCode = "MAIN") =>
+const pauseRoomAuction = (roomCode) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    clearRoomTimers(room.roomCode);
-    if (room.status !== "LIVE") {
-      throw createServiceError("Only a live auction can be paused", 400);
-    }
-    const remaining = room.timerEndsAt
+    const code = String(roomCode).toUpperCase().trim();
+    clearRoomAITimer(code);
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    if (room.status !== "LIVE") throw createServiceError("Auction is not live", 400);
+
+    room.remainingTimeOnPause = room.timerEndsAt
       ? Math.max(1, Math.ceil((new Date(room.timerEndsAt).getTime() - Date.now()) / 1000))
       : room.timerDuration;
-
     room.status = "PAUSED";
-    room.remainingTimeOnPause = remaining;
     room.timerEndsAt = null;
-    liveRoomCodes.delete(room.roomCode);
     await room.save();
-    return emitRoomState(room, "auction-state");
+    return emitRoomState(room);
   });
 
-const resumeAuction = (roomCode = "MAIN") =>
+const resumeRoomAuction = (roomCode) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    if (room.status !== "PAUSED") {
-      throw createServiceError("Auction is not paused", 400);
-    }
-    const remaining = room.remainingTimeOnPause || room.timerDuration || 15;
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    if (room.status !== "PAUSED") throw createServiceError("Auction is not paused", 400);
+
+    const sec = room.remainingTimeOnPause || room.timerDuration;
     room.status = "LIVE";
-    room.timerEndsAt = new Date(Date.now() + remaining * 1000);
+    room.timerEndsAt = new Date(Date.now() + sec * 1000);
     room.remainingTimeOnPause = null;
     await room.save();
-    liveRoomCodes.add(room.roomCode);
-    const payload = emitRoomState(room, "auction-state");
-    if (room.aiAutoBidEnabled) scheduleAIBid(room.roomCode);
+    const payload = emitRoomState(room);
+    scheduleRoomAIBid(room);
     return payload;
   });
 
-const updateSettings = (roomCode = "MAIN", { timerDuration, resetTimerOnBid, aiAutoBidEnabled, autoAdvance }) =>
+const updateRoomSettings = (roomCode, { timerDuration, aiAutoBidEnabled }) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
 
     if (timerDuration !== undefined) {
-      const dur = Number(timerDuration);
-      if (!Number.isFinite(dur) || dur < 5 || dur > 60) {
-        throw createServiceError("Timer duration must be between 5 and 60s", 400);
-      }
-      room.timerDuration = dur;
+      room.timerDuration = Math.max(5, Math.min(120, Number(timerDuration) || 20));
     }
-
-    if (resetTimerOnBid !== undefined) {
-      const reset = Number(resetTimerOnBid);
-      if (!Number.isFinite(reset) || reset < 3 || reset > 30) {
-        throw createServiceError("Reset timer must be between 3 and 30s", 400);
-      }
-      room.resetTimerOnBid = reset;
-    }
-
     if (aiAutoBidEnabled !== undefined) {
       room.aiAutoBidEnabled = Boolean(aiAutoBidEnabled);
     }
-
-    if (autoAdvance !== undefined) {
-      room.autoAdvance = Boolean(autoAdvance);
-    }
-
     await room.save();
-    const payload = emitRoomState(room, "auction-state");
-
-    if (room.aiAutoBidEnabled && room.status === "LIVE" && room.currentPlayerId) {
-      scheduleAIBid(room.roomCode);
+    const payload = emitRoomState(room);
+    if (room.aiAutoBidEnabled && room.status === "LIVE" && room.currentPlayer) {
+      scheduleRoomAIBid(room);
     } else if (!room.aiAutoBidEnabled) {
-      clearAITimer(room.roomCode);
+      clearRoomAITimer(code);
     }
-
     return payload;
   });
 
-const requeueUnsoldPlayers = (roomCode = "MAIN") =>
+const requeueRoomUnsold = (roomCode) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    let count = 0;
-    for (const p of room.playerPool) {
-      if (p.status === "UNSOLD") {
-        p.status = "AVAILABLE";
-        p.soldToTeamId = null;
-        p.soldToShortName = null;
-        p.soldToColor = null;
-        p.soldPrice = null;
-        count += 1;
-      }
-    }
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    const count = (room.unsoldPlayerIds || []).length;
     if (count > 0) {
-      room.roundNumber = (room.roundNumber || 1) + 1;
+      room.availablePlayerIds.push(...room.unsoldPlayerIds);
+      room.unsoldPlayerIds = [];
+      room.roundNumber += 1;
       if (room.status === "COMPLETED") room.status = "WAITING";
       await room.save();
     }
-    const auctionState = emitRoomState(room, "auction-state");
-    return { requeuedCount: count, auctionState };
+    return { requeuedCount: count, roomState: emitRoomState(room) };
   });
 
-const undoLastHammer = (roomCode = "MAIN") =>
+const undoRoomLastHammer = (roomCode) =>
   withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    if (room.currentPlayerId) {
-      throw createServiceError("Hammer or skip current player before undoing", 400);
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    if (!room.lastUndoSnapshot) throw createServiceError("Nothing to undo", 400);
+    if (room.currentPlayer) {
+      throw createServiceError("Finish active player before undoing previous hammer", 400);
     }
 
-    const snap = lastUndoByRoom.get(room.roomCode);
-    if (!snap) throw createServiceError("Nothing to undo", 400);
-
-    clearRoomTimers(room.roomCode);
-    const player = room.playerPool.find((p) => p.playerId === snap.playerId);
-    if (!player) {
-      lastUndoByRoom.delete(room.roomCode);
-      throw createServiceError("Player not found for undo", 404);
-    }
-
+    const snap = room.lastUndoSnapshot;
     if (snap.type === "SOLD" && snap.teamId) {
-      const team = room.teams.find((t) => t.teamId === snap.teamId);
+      const team = room.roomTeams.find((t) => String(t.teamId) === String(snap.teamId));
       if (team) {
-        team.players = team.players.filter((p) => p.playerId !== player.playerId);
+        team.squad = team.squad.filter(
+          (p) => String(p.playerId) !== String(snap.player.playerId)
+        );
         team.remainingPurse = roundCr(
           Math.min(team.totalPurse, team.remainingPurse + snap.price)
         );
       }
-    }
-
-    player.status = "AVAILABLE";
-    player.soldToTeamId = null;
-    player.soldToShortName = null;
-    player.soldToColor = null;
-    player.soldPrice = null;
-
-    lastUndoByRoom.delete(room.roomCode);
-    room.lastHammerResult = null;
-    room.status = "WAITING";
-    await room.save();
-
-    return emitRoomState(room, "auction-state");
-  });
-
-const resetRoom = (roomCode = "MAIN") =>
-  withRoomLock(roomCode, async () => {
-    const room = await getRoomOrThrow(roomCode);
-    clearRoomTimers(room.roomCode);
-    liveRoomCodes.delete(room.roomCode);
-    lastUndoByRoom.delete(room.roomCode);
-
-    const { teams, playerPool } = await buildRoomSnapshotFromCatalog(room.format);
-    // Preserve team claims
-    for (const newTeam of teams) {
-      const prev = room.teams.find((t) => t.teamId === newTeam.teamId);
-      if (prev) {
-        newTeam.claimedByUserId = prev.claimedByUserId;
-        newTeam.claimedByName = prev.claimedByName;
-      }
-    }
-
-    room.teams = teams;
-    room.playerPool = playerPool;
-    room.status = "WAITING";
-    room.currentPlayerId = null;
-    room.currentBid = 0;
-    room.highestBidderTeamId = null;
-    room.bidCount = 0;
-    room.timerEndsAt = null;
-    room.remainingTimeOnPause = null;
-    room.passedTeamIds = [];
-    room.bidHistory = [];
-    room.lastHammerResult = null;
-    room.roundNumber = 1;
-
-    await room.save();
-    return emitRoomState(room, "auction-reset");
-  });
-
-const getRoomAnalytics = async (roomCode = "MAIN") => {
-  const room = await getRoomOrThrow(roomCode);
-  const soldPlayers = (room.playerPool || [])
-    .filter((p) => p.status === "SOLD")
-    .sort((a, b) => (b.soldPrice || 0) - (a.soldPrice || 0));
-
-  const teamSpending = (room.teams || []).map((t) => ({
-    teamId: t.teamId,
-    shortName: t.shortName,
-    name: t.name,
-    primaryColor: t.primaryColor,
-    totalPurse: t.totalPurse,
-    remainingPurse: t.remainingPurse,
-    spentPurse: roundCr(t.totalPurse - t.remainingPurse),
-    squadCount: (t.players || []).length,
-    overseasCount: (t.players || []).filter((p) => p.isOverseas).length,
-  }));
-
-  const roleSpendingMap = {
-    Batsman: { role: "Batsman", count: 0, totalSpent: 0 },
-    Bowler: { role: "Bowler", count: 0, totalSpent: 0 },
-    "All-Rounder": { role: "All-Rounder", count: 0, totalSpent: 0 },
-    "Wicket-Keeper": { role: "Wicket-Keeper", count: 0, totalSpent: 0 },
-  };
-
-  for (const p of soldPlayers) {
-    if (roleSpendingMap[p.role]) {
-      roleSpendingMap[p.role].count += 1;
-      roleSpendingMap[p.role].totalSpent = roundCr(
-        roleSpendingMap[p.role].totalSpent + (p.soldPrice || 0)
+      room.soldCount = Math.max(0, (room.soldCount || 1) - 1);
+    } else if (snap.type === "UNSOLD") {
+      room.unsoldPlayerIds = room.unsoldPlayerIds.filter(
+        (id) => String(id) !== String(snap.player.playerId)
       );
     }
-  }
 
-  const totalMoneySpent = roundCr(
-    soldPlayers.reduce((sum, p) => sum + (p.soldPrice || 0), 0)
-  );
-
-  const statusSummary = {
-    AVAILABLE: (room.playerPool || []).filter((p) => p.status === "AVAILABLE").length,
-    IN_AUCTION: (room.playerPool || []).filter((p) => p.status === "IN_AUCTION").length,
-    SOLD: soldPlayers.length,
-    UNSOLD: (room.playerPool || []).filter((p) => p.status === "UNSOLD").length,
-  };
-
-  const ratings = evaluateRoomSquads(room);
-
-  return {
-    roomCode: room.roomCode,
-    roomName: room.roomName,
-    format: room.format,
-    mode: room.mode,
-    totalMoneySpent,
-    topBuys: soldPlayers.slice(0, 10).map((p) => ({
-      ...p.toObject(),
-      _id: p.playerId,
-      soldTo: {
-        shortName: p.soldToShortName,
-        primaryColor: p.soldToColor,
-      },
-    })),
-    teamSpending,
-    roleSpending: Object.values(roleSpendingMap),
-    statusSummary,
-    ratings,
-  };
-};
-
-const getRoomRatings = async (roomCode = "MAIN") => {
-  const room = await getRoomOrThrow(roomCode);
-  return evaluateRoomSquads(room);
-};
-
-const initRoomEngine = async (io) => {
-  ioInstance = io;
-  await getOrCreateMainRoom();
-
-  const activeRooms = await AuctionRoom.find({
-    status: "LIVE",
-    currentPlayerId: { $ne: null },
+    room.availablePlayerIds.unshift(snap.player.playerId);
+    room.lastUndoSnapshot = null;
+    room.lastHammerResult = null;
+    room.status = "WAITING";
+    await room.save();
+    return emitRoomState(room);
   });
 
-  for (const room of activeRooms) {
-    const now = Date.now();
-    if (!room.timerEndsAt || new Date(room.timerEndsAt).getTime() <= now) {
-      room.timerEndsAt = new Date(now + 10000);
-      await room.save();
+const generateRoomScoutRatings = (roomCode) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    room.scoutReport = generateScoutReport(room);
+    await room.save();
+    return emitRoomState(room);
+  });
+
+const tradePlayersBetweenTeams = (
+  roomCode,
+  { fromTeamId, toTeamId, fromPlayerId, toPlayerId = null }
+) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+
+    const teamA = room.roomTeams.find((t) => String(t.teamId) === String(fromTeamId));
+    const teamB = room.roomTeams.find((t) => String(t.teamId) === String(toTeamId));
+    if (!teamA || !teamB || String(teamA.teamId) === String(teamB.teamId)) {
+      throw createServiceError("Select two different franchises to trade", 400);
     }
-    liveRoomCodes.add(room.roomCode);
-    if (room.aiAutoBidEnabled) scheduleAIBid(room.roomCode);
-  }
 
-  if (globalTickInterval) clearInterval(globalTickInterval);
-  globalTickInterval = setInterval(async () => {
-    for (const code of [...liveRoomCodes]) {
-      try {
-        const room = await AuctionRoom.findOne({ roomCode: code });
-        if (
-          !room ||
-          room.status !== "LIVE" ||
-          !room.currentPlayerId ||
-          !room.timerEndsAt
-        ) {
-          liveRoomCodes.delete(code);
-          continue;
-        }
+    const playerA = teamA.squad.find((p) => String(p.playerId) === String(fromPlayerId));
+    if (!playerA) throw createServiceError("Player not found in source franchise", 404);
 
+    const playerB = toPlayerId
+      ? teamB.squad.find((p) => String(p.playerId) === String(toPlayerId))
+      : null;
+
+    if (toPlayerId && !playerB) {
+      throw createServiceError("Swap player not found in target franchise", 404);
+    }
+
+    const priceA = playerA.soldPrice || playerA.basePrice;
+    const priceB = playerB ? playerB.soldPrice || playerB.basePrice : 0;
+
+    // Purse check: Team B pays priceA and receives priceB; Team A pays priceB and receives priceA
+    const nextPurseB = roundCr(teamB.remainingPurse + priceB - priceA);
+    const nextPurseA = roundCr(teamA.remainingPurse + priceA - priceB);
+
+    if (nextPurseB < 0) {
+      throw createServiceError(
+        `${teamB.shortName} lacks purse for this trade (needs ₹${Math.abs(nextPurseB).toFixed(2)} Cr more)`,
+        400
+      );
+    }
+    if (nextPurseA < 0) {
+      throw createServiceError(
+        `${teamA.shortName} lacks purse for this trade`,
+        400
+      );
+    }
+
+    // Remove & swap
+    teamA.squad = teamA.squad.filter((p) => String(p.playerId) !== String(fromPlayerId));
+    if (playerB) {
+      teamB.squad = teamB.squad.filter((p) => String(p.playerId) !== String(toPlayerId));
+      teamA.squad.push(playerB);
+    }
+    teamB.squad.push(playerA);
+
+    teamA.remainingPurse = nextPurseA;
+    teamB.remainingPurse = nextPurseB;
+
+    if (room.scoutReport) {
+      room.scoutReport = generateScoutReport(room);
+    }
+
+    await room.save();
+    return emitRoomState(room);
+  });
+
+const setRoomOnlineCount = (roomCode, count) => {
+  const code = String(roomCode).toUpperCase().trim();
+  roomOnlineCounts.set(code, count);
+};
+
+const initRoomEngine = (io) => {
+  ioInstance = io;
+  if (roomTimerInterval) clearInterval(roomTimerInterval);
+
+  roomTimerInterval = setInterval(async () => {
+    try {
+      const liveRooms = await AuctionRoom.find({
+        status: "LIVE",
+        timerEndsAt: { $ne: null },
+      });
+
+      for (const room of liveRooms) {
+        if (!room.currentPlayer) continue;
         const msLeft = new Date(room.timerEndsAt).getTime() - Date.now();
         const secondsRemaining = Math.max(0, Math.ceil(msLeft / 1000));
 
         if (ioInstance) {
-          ioInstance.to(code).emit("timer-tick", { secondsRemaining, roomCode: code });
+          ioInstance.to(`room:${room.roomCode}`).emit("room-timer-tick", {
+            roomCode: room.roomCode,
+            secondsRemaining,
+          });
         }
 
         if (msLeft <= 0) {
-          await withRoomLock(code, async () => {
-            const recheck = await AuctionRoom.findOne({ roomCode: code });
+          withRoomLock(room.roomCode, async () => {
+            const fresh = await AuctionRoom.findOne({ roomCode: room.roomCode });
             if (
-              recheck &&
-              recheck.status === "LIVE" &&
-              recheck.currentPlayerId &&
-              recheck.timerEndsAt &&
-              new Date(recheck.timerEndsAt).getTime() <= Date.now()
+              fresh &&
+              fresh.status === "LIVE" &&
+              fresh.currentPlayer &&
+              fresh.timerEndsAt &&
+              new Date(fresh.timerEndsAt).getTime() <= Date.now()
             ) {
-              await finalizeCurrentPlayerInternal(recheck);
+              await finalizeCurrentLotInternal(fresh, null, fresh.playType === "solo");
             }
-          });
+          }).catch(() => {});
         }
-      } catch (err) {
-        console.error(`Timer tick error [${code}]:`, err.message);
       }
+    } catch (err) {
+      console.error("Room timer tick error:", err.message);
     }
   }, 1000);
 };
 
 module.exports = {
-  roundCr,
-  getBidIncrement,
-  getMinimumNextBid,
+  MODE_CONFIG,
   initRoomEngine,
-  getRoomOrThrow,
-  serializeRoom,
-  listPublicRooms,
   createRoom,
-  claimTeamInRoom,
+  getRoom,
+  getPublicRoomsAndStats,
+  claimTeam,
+  fillEmptyTeamsWithBots,
   startRoomAuction,
   bringNextPlayer,
   placeBid,
-  passCurrentLot,
   hammerCurrentPlayer,
-  pauseAuction,
-  resumeAuction,
-  updateSettings,
-  requeueUnsoldPlayers,
-  undoLastHammer,
-  resetRoom,
-  getRoomAnalytics,
-  getRoomRatings,
-  setHumanTeamPresence,
+  passCurrentLot,
+  fastForwardCurrentLot,
+  simulateRemainingLots,
+  finishAuctionEarly,
+  pauseRoomAuction,
+  resumeRoomAuction,
+  updateRoomSettings,
+  requeueRoomUnsold,
+  undoRoomLastHammer,
+  generateRoomScoutRatings,
+  tradePlayersBetweenTeams,
+  setRoomOnlineCount,
+  serializeRoom,
 };

@@ -1,69 +1,58 @@
 const roomService = require("../services/roomService");
 
-const assertHostOrAuctioneer = async (req, roomCode) => {
-  if (req.user.role === "AUCTIONEER") return;
-  const room = await roomService.getRoomOrThrow(roomCode);
-  if (room.hostUserId && room.hostUserId === String(req.user._id)) return;
-  if (room.mode === "SOLO") {
-    const claimed = (room.teams || []).some(
-      (t) => t.claimedByUserId === String(req.user._id)
-    );
-    if (claimed) return;
-  }
-  const err = new Error("Only the Room Host or Auctioneer can perform this action");
-  err.statusCode = 403;
-  throw err;
+const getActorId = (req) => {
+  if (req.user?._id) return String(req.user._id);
+  const clientId = req.headers["x-client-id"] || req.body?.clientId;
+  return clientId ? String(clientId) : `guest_${req.ip}`;
 };
 
-const resolveTeamIdForUser = (req, room, bodyTeamId) => {
-  if (req.user.role === "AUCTIONEER" && bodyTeamId) {
-    return String(bodyTeamId);
-  }
-  // Prefer claimed team in this specific room first
-  const claimedInRoom = (room.teams || []).find(
-    (t) => t.claimedByUserId === String(req.user._id)
-  );
-  if (claimedInRoom) return claimedInRoom.teamId;
-  if (req.user.team) return String(req.user.team._id || req.user.team);
-  return null;
-};
-
-const listRooms = async (req, res, next) => {
-  try {
-    const rooms = await roomService.listPublicRooms();
-    res.status(200).json({ success: true, count: rooms.length, rooms });
-  } catch (error) {
-    next(error);
-  }
+const getActorName = (req) => {
+  if (req.user?.name) return req.user.name;
+  return req.body?.userName || req.body?.hostName || "Guest Manager";
 };
 
 const createRoom = async (req, res, next) => {
   try {
     const {
-      roomName,
-      mode = "MULTIPLAYER",
-      format = "MEGA",
+      mode = "mega",
+      playType = "multiplayer",
       isPublic = true,
-      timerDuration = 15,
-      aiAutoBidEnabled,
-      autoAdvance = true,
-      selectedTeamId = null,
+      title = "",
+      teamId = null,
+      timerDuration = 20,
+      autoFillBots = false,
+      autoStart = false,
     } = req.body || {};
 
-    const room = await roomService.createRoom({
-      roomName,
+    const roomState = await roomService.createRoom({
       mode,
-      format,
+      playType,
       isPublic,
+      title,
+      hostUserId: getActorId(req),
+      hostName: getActorName(req),
+      teamId,
       timerDuration,
-      aiAutoBidEnabled,
-      autoAdvance,
-      hostUserId: req.user?._id ? String(req.user._id) : null,
-      hostName: req.user?.name || "Host",
-      selectedTeamId: selectedTeamId || req.user?.team?._id || null,
+      autoFillBots,
+      autoStart,
     });
 
-    res.status(201).json({ success: true, room });
+    res.status(201).json({
+      success: true,
+      roomState,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getPublicDirectory = async (req, res, next) => {
+  try {
+    const directory = await roomService.getPublicRoomsAndStats();
+    res.status(200).json({
+      success: true,
+      ...directory,
+    });
   } catch (error) {
     next(error);
   }
@@ -71,9 +60,11 @@ const createRoom = async (req, res, next) => {
 
 const getRoom = async (req, res, next) => {
   try {
-    const doc = await roomService.getRoomOrThrow(req.params.code);
-    const room = roomService.serializeRoom(doc);
-    res.status(200).json({ success: true, room });
+    const roomState = await roomService.getRoom(req.params.roomCode);
+    res.status(200).json({
+      success: true,
+      roomState,
+    });
   } catch (error) {
     next(error);
   }
@@ -85,82 +76,70 @@ const claimTeam = async (req, res, next) => {
     if (!teamId) {
       return res.status(400).json({ success: false, message: "teamId is required" });
     }
-    const room = await roomService.claimTeamInRoom(req.params.code, {
+    const roomState = await roomService.claimTeam(req.params.roomCode, {
       teamId,
-      userId: String(req.user._id),
-      userName: req.user.name,
+      userId: getActorId(req),
+      userName: getActorName(req),
     });
-    res.status(200).json({ success: true, room });
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const startAuction = async (req, res, next) => {
+const fillBots = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.startRoomAuction(req.params.code);
-    res.status(200).json({ success: true, room });
+    const roomState = await roomService.fillEmptyTeamsWithBots(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const nextPlayer = async (req, res, next) => {
+const startRoom = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.bringNextPlayer(req.params.code, req.body || {});
-    res.status(200).json({ success: true, room });
+    const roomState = await roomService.startRoomAuction(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const bidInRoom = async (req, res, next) => {
+const bringNextPlayer = async (req, res, next) => {
   try {
-    const doc = await roomService.getRoomOrThrow(req.params.code);
-    const teamId = resolveTeamIdForUser(req, doc, req.body?.teamId);
+    const roomState = await roomService.bringNextPlayer(
+      req.params.roomCode,
+      req.body || {}
+    );
+    res.status(200).json({ success: true, roomState });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const placeBid = async (req, res, next) => {
+  try {
+    const { teamId, amount } = req.body || {};
     if (!teamId) {
-      return res.status(400).json({
-        success: false,
-        message: "Claim a franchise in this room before bidding",
-      });
+      return res.status(400).json({ success: false, message: "teamId is required" });
     }
-    const room = await roomService.placeBid(req.params.code, {
+    const roomState = await roomService.placeBid(req.params.roomCode, {
       teamId,
-      amount: req.body?.amount,
-      bidderName: req.user.name,
+      amount,
+      bidderName: getActorName(req),
       isAI: false,
     });
-    res.status(200).json({ success: true, room });
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const passLot = async (req, res, next) => {
+const hammerLot = async (req, res, next) => {
   try {
-    const doc = await roomService.getRoomOrThrow(req.params.code);
-    const teamId = resolveTeamIdForUser(req, doc, req.body?.teamId);
-    if (!teamId) {
-      return res.status(400).json({
-        success: false,
-        message: "Claim a franchise in this room to pass a lot",
-      });
-    }
-    const room = await roomService.passCurrentLot(req.params.code, { teamId });
-    res.status(200).json({ success: true, room });
-  } catch (error) {
-    next(error);
-  }
-};
-
-const hammerInRoom = async (req, res, next) => {
-  try {
-    await assertHostOrAuctioneer(req, req.params.code);
     const result = await roomService.hammerCurrentPlayer(
-      req.params.code,
-      req.body?.forcedStatus || null
+      req.params.roomCode,
+      req.body || {}
     );
     res.status(200).json({ success: true, ...result });
   } catch (error) {
@@ -168,31 +147,77 @@ const hammerInRoom = async (req, res, next) => {
   }
 };
 
-const pauseInRoom = async (req, res, next) => {
+const passLot = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.pauseAuction(req.params.code);
-    res.status(200).json({ success: true, room });
+    const { teamId } = req.body || {};
+    if (!teamId) {
+      return res.status(400).json({ success: false, message: "teamId is required" });
+    }
+    const roomState = await roomService.passCurrentLot(req.params.roomCode, {
+      teamId,
+    });
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const resumeInRoom = async (req, res, next) => {
+const fastForwardLot = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.resumeAuction(req.params.code);
-    res.status(200).json({ success: true, room });
+    const result = await roomService.fastForwardCurrentLot(req.params.roomCode);
+    res.status(200).json({ success: true, ...result });
   } catch (error) {
     next(error);
   }
 };
 
-const updateRoomSettings = async (req, res, next) => {
+const simulateRemaining = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.updateSettings(req.params.code, req.body || {});
-    res.status(200).json({ success: true, room });
+    const maxLots = Math.min(35, Number(req.body?.maxLots) || 15);
+    const roomState = await roomService.simulateRemainingLots(
+      req.params.roomCode,
+      maxLots
+    );
+    res.status(200).json({ success: true, roomState });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const finishEarly = async (req, res, next) => {
+  try {
+    const roomState = await roomService.finishAuctionEarly(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const pauseRoom = async (req, res, next) => {
+  try {
+    const roomState = await roomService.pauseRoomAuction(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const resumeRoom = async (req, res, next) => {
+  try {
+    const roomState = await roomService.resumeRoomAuction(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const updateSettings = async (req, res, next) => {
+  try {
+    const roomState = await roomService.updateRoomSettings(
+      req.params.roomCode,
+      req.body || {}
+    );
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
@@ -200,8 +225,7 @@ const updateRoomSettings = async (req, res, next) => {
 
 const requeueUnsold = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const result = await roomService.requeueUnsoldPlayers(req.params.code);
+    const result = await roomService.requeueRoomUnsold(req.params.roomCode);
     res.status(200).json({ success: true, ...result });
   } catch (error) {
     next(error);
@@ -210,58 +234,53 @@ const requeueUnsold = async (req, res, next) => {
 
 const undoHammer = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.undoLastHammer(req.params.code);
-    res.status(200).json({ success: true, room });
+    const roomState = await roomService.undoRoomLastHammer(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const resetRoom = async (req, res, next) => {
+const generateScout = async (req, res, next) => {
   try {
-    await assertHostOrAuctioneer(req, req.params.code);
-    const room = await roomService.resetRoom(req.params.code);
-    res.status(200).json({ success: true, room });
+    const roomState = await roomService.generateRoomScoutRatings(req.params.roomCode);
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
-const getRoomAnalytics = async (req, res, next) => {
+const tradePlayers = async (req, res, next) => {
   try {
-    const analytics = await roomService.getRoomAnalytics(req.params.code);
-    res.status(200).json({ success: true, analytics });
-  } catch (error) {
-    next(error);
-  }
-};
-
-const getRoomRatings = async (req, res, next) => {
-  try {
-    const ratings = await roomService.getRoomRatings(req.params.code);
-    res.status(200).json({ success: true, ratings });
+    const roomState = await roomService.tradePlayersBetweenTeams(
+      req.params.roomCode,
+      req.body || {}
+    );
+    res.status(200).json({ success: true, roomState });
   } catch (error) {
     next(error);
   }
 };
 
 module.exports = {
-  listRooms,
   createRoom,
+  getPublicDirectory,
   getRoom,
   claimTeam,
-  startAuction,
-  nextPlayer,
-  bidInRoom,
+  fillBots,
+  startRoom,
+  bringNextPlayer,
+  placeBid,
+  hammerLot,
   passLot,
-  hammerInRoom,
-  pauseInRoom,
-  resumeInRoom,
-  updateRoomSettings,
+  fastForwardLot,
+  simulateRemaining,
+  finishEarly,
+  pauseRoom,
+  resumeRoom,
+  updateSettings,
   requeueUnsold,
   undoHammer,
-  resetRoom,
-  getRoomAnalytics,
-  getRoomRatings,
+  generateScout,
+  tradePlayers,
 };

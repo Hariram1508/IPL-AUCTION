@@ -1,73 +1,42 @@
 import { useEffect, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import {
-  ArrowLeft,
-  Plane,
-  Users,
-  Trophy,
-  IndianRupee,
-  Download,
-  Award,
-} from "lucide-react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, Plane, Users, Trophy, IndianRupee } from "lucide-react";
 import api from "../services/api";
 import { useToast } from "../context/ToastContext";
 import { ROLE_COLORS, formatCr, getCountryMeta } from "../utils/formatters";
-import { downloadSquadPoster } from "../utils/posterGenerator";
 
-const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
+const TeamsPage = () => {
   const { id } = useParams();
-  const [searchParams] = useSearchParams();
-  const roomCode = (searchParams.get("room") || activeRoomCode || "MAIN").toUpperCase();
-
   const { addToast } = useToast();
   const [teams, setTeams] = useState([]);
-  const [ratingsMap, setRatingsMap] = useState({});
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let cancelled = false;
     const load = async () => {
       setLoading(true);
       try {
-        const [ratingsRes, teamRes] = await Promise.all([
-          api.get(`/rooms/${roomCode}/ratings`),
-          id
-            ? api.get(`/teams/${id}?room=${roomCode}`)
-            : api.get(`/teams?room=${roomCode}`),
-        ]);
-        if (cancelled) return;
-
-        const rMap = {};
-        for (const r of ratingsRes.data.ratings || []) {
-          rMap[String(r.teamId)] = r;
-        }
-        setRatingsMap(rMap);
-
         if (id) {
-          setSelectedTeam(teamRes.data.team);
+          const { data } = await api.get(`/teams/${id}`);
+          setSelectedTeam(data.team);
         } else {
-          setTeams(teamRes.data.teams || []);
+          const { data } = await api.get("/teams");
+          setTeams(data.teams || []);
           setSelectedTeam(null);
         }
       } catch (err) {
-        if (!cancelled) {
-          addToast(err.response?.data?.message || "Failed to load franchises", "error");
-        }
+        addToast(err.response?.data?.message || "Failed to load franchises", "error");
       } finally {
-        if (!cancelled) setLoading(false);
+        setLoading(false);
       }
     };
     load();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, roomCode, addToast]);
+  }, [id, addToast]);
 
   if (loading) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-12 text-center text-slate-400">
-        Loading franchise squads for room {roomCode}...
+        Loading franchise squads...
       </div>
     );
   }
@@ -78,31 +47,16 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
       100,
       Math.round((selectedTeam.spentPurse / selectedTeam.totalPurse) * 100)
     );
-    const teamRating = ratingsMap[String(selectedTeam.teamId || selectedTeam._id)];
 
     return (
       <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link
-            to={`/teams?room=${roomCode}`}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to All Franchises ({roomCode})
-          </Link>
-
-          <button
-            type="button"
-            onClick={() => {
-              downloadSquadPoster(selectedTeam, teamRating);
-              addToast(`${selectedTeam.shortName} 2x PNG Poster downloaded!`, "success");
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition cursor-pointer"
-          >
-            <Download className="h-4 w-4" />
-            Download 2x Squad Poster (PNG)
-          </button>
-        </div>
+        <Link
+          to="/teams"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to All Franchises
+        </Link>
 
         {/* Team Hero */}
         <div
@@ -121,21 +75,11 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
                 <h1 className="text-2xl sm:text-3xl font-black text-white">
                   {selectedTeam.name}
                 </h1>
-                <p className="text-sm text-slate-400">
-                  {selectedTeam.city} • Room {roomCode}
-                </p>
+                <p className="text-sm text-slate-400">{selectedTeam.city}</p>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-3">
-              {teamRating && teamRating.grade !== "-" && (
-                <div className="rounded-2xl bg-amber-500/15 border border-amber-500/40 px-4 py-3 text-center">
-                  <div className="text-[11px] text-amber-300 font-bold">Scout Grade</div>
-                  <div className="text-xl font-black text-amber-300 tabular-nums">
-                    {teamRating.grade} ({teamRating.score})
-                  </div>
-                </div>
-              )}
               <div className="rounded-2xl bg-slate-950 border border-slate-800 px-4 py-3">
                 <div className="text-[11px] text-slate-400">Remaining Purse</div>
                 <div className="text-xl font-black text-amber-300 tabular-nums">
@@ -157,15 +101,8 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
             </div>
           </div>
 
-          {teamRating && teamRating.scoutReport && (
-            <div className="mt-5 rounded-xl bg-slate-950/75 border border-slate-800 px-4 py-3 text-xs text-slate-300">
-              <strong className="text-sky-400 mr-1.5">Scout Verdict:</strong>
-              {teamRating.scoutReport}
-            </div>
-          )}
-
           {/* Purse Bar & Role Breakdown */}
-          <div className="mt-5 space-y-2">
+          <div className="mt-6 space-y-2">
             <div className="flex justify-between text-xs text-slate-400">
               <span>Purse Utilized ({spentPct}%)</span>
               <span>
@@ -207,7 +144,7 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
 
           {players.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-400">
-              No players acquired yet in room {roomCode}.
+              No players acquired yet. Head to the Live Arena to start bidding!
             </div>
           ) : (
             <div className="divide-y divide-slate-800/80">
@@ -216,7 +153,7 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
                 const rs = ROLE_COLORS[player.role] || ROLE_COLORS.Batsman;
                 return (
                   <div
-                    key={player.playerId || player._id}
+                    key={player._id}
                     className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-800/30"
                   >
                     <div className="flex items-center gap-3">
@@ -226,11 +163,6 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
                           {player.name}
                           {player.isOverseas && (
                             <Plane className="h-3.5 w-3.5 text-cyan-400" />
-                          )}
-                          {player.isRetained && (
-                            <span className="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
-                              RETAINED
-                            </span>
                           )}
                         </div>
                         <div className="text-xs text-slate-400">
@@ -246,7 +178,7 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
                         {player.role}
                       </span>
                       <span className="font-extrabold text-amber-300 tabular-nums text-sm min-w-24 text-right">
-                        {formatCr(player.soldPrice || player.basePrice)}
+                        {formatCr(player.soldPrice || player.currentBid || player.basePrice)}
                       </span>
                     </div>
                   </div>
@@ -261,31 +193,26 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-black text-white flex items-center gap-2.5">
-            <Trophy className="h-6 w-6 text-amber-400" />
-            IPL Franchises & Scout Standings ({roomCode})
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Click any franchise to inspect their drafted squad, Scout Grade, and export PNG poster
-          </p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-black text-white flex items-center gap-2.5">
+          <Trophy className="h-6 w-6 text-amber-400" />
+          IPL Franchises & Purse Standings
+        </h1>
+        <p className="text-sm text-slate-400 mt-1">
+          Inspect squad balance, overseas slots, and remaining auction budgets for all 10 teams
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {teams.map((team) => {
-          const tid = String(team.teamId || team._id);
           const spentPct = Math.min(
             100,
             Math.round((team.spentPurse / team.totalPurse) * 100)
           );
-          const rating = ratingsMap[tid];
-
           return (
             <Link
-              key={tid}
-              to={`/teams/${tid}?room=${roomCode}`}
+              key={team._id}
+              to={`/teams/${team._id}`}
               className="group rounded-2xl border border-slate-800 bg-slate-900/75 hover:bg-slate-900 hover:border-slate-600 p-5 transition-all"
             >
               <div className="flex items-center justify-between gap-3">
@@ -297,14 +224,8 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
                     {team.shortName}
                   </div>
                   <div>
-                    <h2 className="font-extrabold text-base text-white group-hover:text-amber-300 transition-colors flex items-center gap-2">
+                    <h2 className="font-extrabold text-base text-white group-hover:text-amber-300 transition-colors">
                       {team.name}
-                      {rating && rating.grade !== "-" && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-black">
-                          <Award className="h-3 w-3" />
-                          {rating.grade} ({rating.score})
-                        </span>
-                      )}
                     </h2>
                     <div className="text-xs text-slate-400">{team.city}</div>
                   </div>
@@ -321,6 +242,7 @@ const TeamsPage = ({ activeRoomCode = "MAIN" }) => {
                 </div>
               </div>
 
+              {/* Purse Progress */}
               <div className="mt-4">
                 <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
                   <div

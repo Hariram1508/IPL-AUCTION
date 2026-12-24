@@ -1,13 +1,12 @@
 import { useState } from "react";
-import { Send, MessageSquare, History, Bot, ListOrdered } from "lucide-react";
-import { ROLE_COLORS, formatCr, getCountryMeta } from "../utils/formatters";
+import { Send, MessageSquare, History, Bot } from "lucide-react";
+import { formatCr } from "../utils/formatters";
 
 const REACTIONS = ["🔥", "🔨", "💰", "👏", "🤯", "🏏"];
 
 const LiveFeedAndChat = ({
   bidHistory = [],
   chatMessages = [],
-  upcomingPlayers = [],
   onSendChat,
   onSendReaction,
 }) => {
@@ -22,44 +21,32 @@ const LiveFeedAndChat = ({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 flex flex-col h-[475px] overflow-hidden">
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 flex flex-col h-[460px] overflow-hidden">
       {/* Tabs */}
-      <div className="grid grid-cols-3 border-b border-slate-800 bg-slate-950/60 p-1 gap-1">
+      <div className="grid grid-cols-2 border-b border-slate-800 bg-slate-950/60 p-1 gap-1">
         <button
           type="button"
           onClick={() => setActiveTab("bids")}
-          className={`flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
             activeTab === "bids"
               ? "bg-slate-800 text-amber-300"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
           <History className="h-3.5 w-3.5" />
-          Bids ({bidHistory.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("queue")}
-          className={`flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold transition cursor-pointer ${
-            activeTab === "queue"
-              ? "bg-slate-800 text-emerald-300"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <ListOrdered className="h-3.5 w-3.5" />
-          Queue ({upcomingPlayers.length})
+          Live Bids ({bidHistory.length})
         </button>
         <button
           type="button"
           onClick={() => setActiveTab("chat")}
-          className={`flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
             activeTab === "chat"
               ? "bg-slate-800 text-sky-300"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          Chat ({chatMessages.length})
+          Room Chat ({chatMessages.length})
         </button>
       </div>
 
@@ -109,41 +96,6 @@ const LiveFeedAndChat = ({
                 </span>
               </div>
             ))
-          )}
-        </div>
-      ) : activeTab === "queue" ? (
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {upcomingPlayers.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-500 px-4">
-              <ListOrdered className="h-7 w-7 mb-2 opacity-40" />
-              No upcoming players left in queue.
-            </div>
-          ) : (
-            upcomingPlayers.map((p, idx) => {
-              const rs = ROLE_COLORS[p.role] || ROLE_COLORS.Batsman;
-              const c = getCountryMeta(p.country);
-              return (
-                <div
-                  key={p.playerId || p._id || idx}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-200 truncate flex items-center gap-1.5">
-                      <span>{c.flag}</span>
-                      <span>{p.name}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-0.5 text-[10px]">
-                      <span className={rs.text}>{p.role}</span>
-                      <span className="text-slate-600">•</span>
-                      <span className="text-slate-400">Set {p.setNumber}</span>
-                    </div>
-                  </div>
-                  <span className="font-extrabold text-amber-300 tabular-nums shrink-0">
-                    {formatCr(p.basePrice)}
-                  </span>
-                </div>
-              );
-            })
           )}
         </div>
       ) : (

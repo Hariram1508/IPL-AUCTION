@@ -15,6 +15,7 @@ const playerRoutes = require("./routes/playerRoutes");
 const auctionRoutes = require("./routes/auctionRoutes");
 const roomRoutes = require("./routes/roomRoutes");
 const auctionSocket = require("./sockets/auctionSocket");
+const { initAuctionEngine } = require("./services/auctionService");
 const { initRoomEngine } = require("./services/roomService");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 
@@ -22,13 +23,26 @@ const app = express();
 
 app.use(helmet());
 
-const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173")
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173,http://localhost:5174")
   .split(",")
-  .map((o) => o.trim());
+  .map((o) => o.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+const corsOrigin = (origin, callback) => {
+  if (!origin) return callback(null, true);
+  const normalized = origin.replace(/\/+$/, "");
+  if (
+    allowedOrigins.includes(normalized) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)
+  ) {
+    return callback(null, true);
+  }
+  return callback(new Error("Not allowed by CORS"));
+};
 
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin: corsOrigin,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     credentials: true,
   })
@@ -65,7 +79,7 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: allowedOrigins,
+    origin: corsOrigin,
     methods: ["GET", "POST"],
     credentials: true,
   },
@@ -73,11 +87,21 @@ const io = new Server(server, {
 
 auctionSocket(io);
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already in use by another process. Update PORT in backend/.env.`);
+  } else {
+    console.error("Server error:", err.message);
+  }
+  process.exit(1);
+});
 
 const startServer = async () => {
   await connectDB();
-  await initRoomEngine(io);
+  await initAuctionEngine(io);
+  initRoomEngine(io);
 
   server.listen(PORT, () => {
     console.log("================================");

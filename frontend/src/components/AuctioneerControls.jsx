@@ -9,13 +9,11 @@ import {
   Bot,
   RefreshCw,
   SlidersHorizontal,
-  FastForward,
 } from "lucide-react";
 
 const AuctioneerControls = ({
   auctionState,
   availablePlayers = [],
-  onStartAuction,
   onBringNext,
   onHammer,
   onPause,
@@ -40,50 +38,31 @@ const AuctioneerControls = ({
         <div>
           <h3 className="text-sm font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4" />
-            Host & Auctioneer Controls
+            Auctioneer Control Deck
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Control player flow, gavel drops, Auto-Advance, and AI rivals
+            Control player flow, gavel drops, timer, and AI rival bidding
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              onUpdateSettings({
-                autoAdvance: !auctionState?.autoAdvance,
-              })
-            }
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
-              auctionState?.autoAdvance
-                ? "bg-sky-500/20 border-sky-500/50 text-sky-300"
-                : "bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600"
-            }`}
-          >
-            <FastForward className="h-3.5 w-3.5" />
-            Auto-Next: {auctionState?.autoAdvance ? "ON" : "OFF"}
-          </button>
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              onUpdateSettings({
-                aiAutoBidEnabled: !auctionState?.aiAutoBidEnabled,
-              })
-            }
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
-              auctionState?.aiAutoBidEnabled
-                ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300"
-                : "bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600"
-            }`}
-          >
-            <Bot className="h-3.5 w-3.5" />
-            AI Rivals: {auctionState?.aiAutoBidEnabled ? "ON" : "OFF"}
-          </button>
-        </div>
+        {/* AI Rival Mode Toggle */}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            onUpdateSettings({
+              aiAutoBidEnabled: !auctionState?.aiAutoBidEnabled,
+            })
+          }
+          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+            auctionState?.aiAutoBidEnabled
+              ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300"
+              : "bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600"
+          }`}
+        >
+          <Bot className="h-4 w-4" />
+          AI Rival Teams: {auctionState?.aiAutoBidEnabled ? "ON" : "OFF"}
+        </button>
       </div>
 
       {/* Primary Action Row */}
@@ -113,7 +92,7 @@ const AuctioneerControls = ({
               Auto-pick next available ({availablePlayers.length} left)
             </option>
             {availablePlayers.map((p) => (
-              <option key={p._id || p.playerId} value={p._id || p.playerId}>
+              <option key={p._id} value={p._id}>
                 {p.name} ({p.role} • {p.category} • ₹{p.basePrice} Cr)
               </option>
             ))}
@@ -122,20 +101,16 @@ const AuctioneerControls = ({
           <button
             type="button"
             disabled={busy || availablePlayers.length === 0}
-            onClick={() => {
-              if (!selectedPlayerId && !roleFilter && onStartAuction) {
-                onStartAuction();
-              } else {
-                onBringNext({
-                  playerId: selectedPlayerId || undefined,
-                  role: !selectedPlayerId && roleFilter ? roleFilter : undefined,
-                });
-              }
-            }}
+            onClick={() =>
+              onBringNext({
+                playerId: selectedPlayerId || undefined,
+                role: !selectedPlayerId && roleFilter ? roleFilter : undefined,
+              })
+            }
             className="md:col-span-4 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm px-4 py-2.5 transition cursor-pointer"
           >
             <Play className="h-4 w-4 fill-current" />
-            {status === "WAITING" ? "Start / Next Player" : "Bring Next Player"}
+            Bring Next Player
           </button>
         </div>
       ) : (
@@ -159,7 +134,7 @@ const AuctioneerControls = ({
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-bold text-sm px-4 py-2.5 transition cursor-pointer"
           >
             <SkipForward className="h-4 w-4" />
-            Skip / Unsold
+            Mark Unsold
           </button>
 
           {status === "LIVE" ? (
@@ -170,7 +145,7 @@ const AuctioneerControls = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-sm px-4 py-2.5 transition cursor-pointer"
             >
               <Pause className="h-4 w-4" />
-              Pause
+              Pause Timer
             </button>
           ) : status === "PAUSED" ? (
             <button
@@ -180,7 +155,7 @@ const AuctioneerControls = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-sm px-4 py-2.5 transition cursor-pointer"
             >
               <Play className="h-4 w-4" />
-              Resume
+              Resume Timer
             </button>
           ) : null}
         </div>
@@ -192,7 +167,7 @@ const AuctioneerControls = ({
           <label className="flex items-center gap-1.5 text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
             <span>Timer:</span>
             <select
-              value={auctionState?.timerDuration || 15}
+              value={auctionState?.timerDuration || 20}
               onChange={(e) =>
                 onUpdateSettings({ timerDuration: Number(e.target.value) })
               }
@@ -226,7 +201,7 @@ const AuctioneerControls = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-300 hover:bg-sky-500/25 font-semibold transition cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Re-queue {auctionState.counts.unsold} Unsold
+              Re-queue {auctionState.counts.unsold} Unsold (Accelerated Round)
             </button>
           )}
         </div>
@@ -239,11 +214,11 @@ const AuctioneerControls = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-300 hover:bg-rose-500/15 font-semibold transition cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Reset Room
+              Reset Auction
             </button>
           ) : (
             <div className="flex items-center gap-2 bg-rose-950/60 border border-rose-500/40 rounded-lg px-2.5 py-1">
-              <span className="text-rose-200">Reset squads?</span>
+              <span className="text-rose-200">Reset all squads & bids?</span>
               <button
                 type="button"
                 onClick={() => {

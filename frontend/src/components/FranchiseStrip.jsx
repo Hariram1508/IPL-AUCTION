@@ -1,4 +1,4 @@
-import { Plane, Users, Bot, UserCheck } from "lucide-react";
+import { Plane, Users } from "lucide-react";
 import { formatCr } from "../utils/formatters";
 
 const FranchiseStrip = ({
@@ -6,37 +6,32 @@ const FranchiseStrip = ({
   highestBidderId = null,
   myTeamId = null,
   activeHumanTeamIds = [],
-  aiAutoBidEnabled = false,
-  onSelectTeam = null,
 }) => {
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-bold uppercase tracking-wider text-slate-300">
           Franchise Purse & Squad Tracker
         </h3>
         <span className="text-xs text-slate-400">
-          Click any franchise to inspect squad & download PNG poster
+          10 IPL Franchises • Max 25 Players (8 Overseas)
         </span>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
         {teams.map((team) => {
-          const tid = String(team.teamId || team._id);
-          const isLeading = highestBidderId && String(highestBidderId) === tid;
-          const isMine = myTeamId && String(myTeamId) === tid;
-          const isHumanOnline =
-            activeHumanTeamIds.includes(tid) || Boolean(team.claimedByUserId);
+          const isLeading =
+            highestBidderId && String(highestBidderId) === String(team._id);
+          const isMine = myTeamId && String(myTeamId) === String(team._id);
+          const isHumanOnline = activeHumanTeamIds.includes(String(team._id));
 
           return (
-            <button
-              key={tid}
-              type="button"
-              onClick={() => onSelectTeam && onSelectTeam(team)}
-              className={`relative text-left rounded-xl border p-3 transition-all cursor-pointer ${
+            <div
+              key={team._id}
+              className={`relative rounded-xl border p-3 transition-all ${
                 isLeading
                   ? "bg-slate-900 shadow-lg scale-[1.02]"
-                  : "bg-slate-950/60 border-slate-800/90 hover:border-slate-600"
+                  : "bg-slate-950/60 border-slate-800/90 hover:border-slate-700"
               }`}
               style={
                 isLeading
@@ -47,6 +42,7 @@ const FranchiseStrip = ({
                   : undefined
               }
             >
+              {/* Color Top Accent */}
               <div
                 className="h-1 w-full rounded-full mb-2.5"
                 style={{ backgroundColor: team.primaryColor }}
@@ -65,11 +61,12 @@ const FranchiseStrip = ({
                 </div>
 
                 <div className="flex items-center gap-1">
-                  {isHumanOnline ? (
-                    <UserCheck className="h-3 w-3 text-emerald-400" title="Human manager" />
-                  ) : aiAutoBidEnabled ? (
-                    <Bot className="h-3 w-3 text-slate-400" title="AI managed" />
-                  ) : null}
+                  {isHumanOnline && (
+                    <span
+                      title="Human owner online"
+                      className="h-2 w-2 rounded-full bg-emerald-400"
+                    />
+                  )}
                   {isLeading && (
                     <span className="text-[10px] font-extrabold text-emerald-300 animate-pulse">
                       BID
@@ -92,7 +89,7 @@ const FranchiseStrip = ({
                   {team.overseasCount ?? 0}/8
                 </span>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>

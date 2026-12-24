@@ -1,8 +1,7 @@
 const Team = require("../models/Team");
-const roomService = require("../services/roomService");
 
 const enrichTeam = (teamDoc) => {
-  const team = typeof teamDoc.toObject === "function" ? teamDoc.toObject() : teamDoc;
+  const team = teamDoc.toObject();
   const players = team.players || [];
   const overseasCount = players.filter((p) => p.isOverseas).length;
 
@@ -23,25 +22,14 @@ const enrichTeam = (teamDoc) => {
     ...team,
     squadCount: players.length,
     overseasCount,
-    spentPurse: Math.round(((team.totalPurse || 120) - (team.remainingPurse || 0)) * 100) / 100,
+    spentPurse: Math.round((team.totalPurse - team.remainingPurse) * 100) / 100,
     roleBreakdown,
   };
 };
 
-// GET all teams (from room if ?room=CODE, otherwise master/MAIN)
+// GET all teams
 const getAllTeams = async (req, res, next) => {
   try {
-    if (req.query.room) {
-      const roomDoc = await roomService.getRoomOrThrow(req.query.room);
-      const serialized = roomService.serializeRoom(roomDoc);
-      return res.status(200).json({
-        success: true,
-        roomCode: serialized.roomCode,
-        count: serialized.teams.length,
-        teams: serialized.teams,
-      });
-    }
-
     const teams = await Team.find()
       .populate("players")
       .sort({ shortName: 1 });
@@ -56,21 +44,9 @@ const getAllTeams = async (req, res, next) => {
   }
 };
 
-// GET team by ID (from room if ?room=CODE, otherwise master)
+// GET team by ID
 const getTeamById = async (req, res, next) => {
   try {
-    if (req.query.room) {
-      const roomDoc = await roomService.getRoomOrThrow(req.query.room);
-      const serialized = roomService.serializeRoom(roomDoc);
-      const team = serialized.teams.find(
-        (t) => String(t._id) === String(req.params.id) || t.teamId === String(req.params.id)
-      );
-      if (!team) {
-        return res.status(404).json({ success: false, message: "Team not found in room" });
-      }
-      return res.status(200).json({ success: true, roomCode: serialized.roomCode, team });
-    }
-
     const team = await Team.findById(req.params.id).populate("players");
 
     if (!team) {
@@ -89,7 +65,7 @@ const getTeamById = async (req, res, next) => {
   }
 };
 
-// PATCH update team settings
+// PATCH update team settings (e.g., totalPurse / isActive)
 const updateTeam = async (req, res, next) => {
   try {
     const { totalPurse, isActive } = req.body;

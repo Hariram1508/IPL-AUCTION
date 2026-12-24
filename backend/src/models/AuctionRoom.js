@@ -1,48 +1,16 @@
 const mongoose = require("mongoose");
 
-const roomPlayerSchema = new mongoose.Schema(
+const squadPlayerSchema = new mongoose.Schema(
   {
-    playerId: { type: String, required: true },
+    playerId: { type: mongoose.Schema.Types.ObjectId, ref: "Player", required: true },
     name: { type: String, required: true },
     country: { type: String, required: true },
     role: { type: String, required: true },
+    category: { type: String, default: "Capped" },
     isOverseas: { type: Boolean, default: false },
     basePrice: { type: Number, required: true },
-    category: { type: String, default: "Capped" },
+    soldPrice: { type: Number, required: true },
     setNumber: { type: Number, default: 1 },
-    age: { type: Number, default: 26 },
-    battingStyle: { type: String, default: "Right-Hand Bat" },
-    bowlingStyle: { type: String, default: "None" },
-    iplMatches: { type: Number, default: 0 },
-    runs: { type: Number, default: 0 },
-    wickets: { type: Number, default: 0 },
-    strikeRate: { type: Number, default: 0 },
-    economy: { type: Number, default: 0 },
-    status: {
-      type: String,
-      enum: ["AVAILABLE", "IN_AUCTION", "SOLD", "UNSOLD"],
-      default: "AVAILABLE",
-    },
-    soldToTeamId: { type: String, default: null },
-    soldToShortName: { type: String, default: null },
-    soldToColor: { type: String, default: null },
-    soldPrice: { type: Number, default: null },
-    isRetained: { type: Boolean, default: false },
-  },
-  { _id: false }
-);
-
-const roomTeamSquadPlayerSchema = new mongoose.Schema(
-  {
-    playerId: { type: String, required: true },
-    name: { type: String, required: true },
-    country: { type: String, required: true },
-    role: { type: String, required: true },
-    isOverseas: { type: Boolean, default: false },
-    category: { type: String, default: "Capped" },
-    basePrice: { type: Number, default: 0 },
-    soldPrice: { type: Number, default: 0 },
-    isRetained: { type: Boolean, default: false },
     iplMatches: { type: Number, default: 0 },
     runs: { type: Number, default: 0 },
     wickets: { type: Number, default: 0 },
@@ -54,24 +22,45 @@ const roomTeamSquadPlayerSchema = new mongoose.Schema(
 
 const roomTeamSchema = new mongoose.Schema(
   {
-    teamId: { type: String, required: true },
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: "Team", required: true },
     name: { type: String, required: true },
     shortName: { type: String, required: true },
-    city: { type: String, default: "India" },
-    primaryColor: { type: String, default: "#2563eb" },
-    secondaryColor: { type: String, default: "#ffffff" },
+    city: { type: String, default: "" },
+    primaryColor: { type: String, default: "#ffffff" },
+    secondaryColor: { type: String, default: "#000000" },
     totalPurse: { type: Number, default: 120 },
     remainingPurse: { type: Number, default: 120 },
-    maxSquadSize: { type: Number, default: 25 },
-    maxOverseas: { type: Number, default: 8 },
-    claimedByUserId: { type: String, default: null },
-    claimedByName: { type: String, default: null },
-    players: { type: [roomTeamSquadPlayerSchema], default: [] },
+    ownerUserId: { type: String, default: null },
+    ownerName: { type: String, default: null },
+    isBot: { type: Boolean, default: false },
+    squad: { type: [squadPlayerSchema], default: [] },
   },
   { _id: false }
 );
 
-const bidEntrySchema = new mongoose.Schema(
+const currentPlayerSnapshotSchema = new mongoose.Schema(
+  {
+    playerId: { type: mongoose.Schema.Types.ObjectId, ref: "Player" },
+    name: String,
+    country: String,
+    role: String,
+    category: String,
+    isOverseas: Boolean,
+    basePrice: Number,
+    setNumber: Number,
+    age: Number,
+    battingStyle: String,
+    bowlingStyle: String,
+    iplMatches: Number,
+    runs: Number,
+    wickets: Number,
+    strikeRate: Number,
+    economy: Number,
+  },
+  { _id: false }
+);
+
+const roomBidEntrySchema = new mongoose.Schema(
   {
     teamId: String,
     teamName: String,
@@ -85,23 +74,6 @@ const bidEntrySchema = new mongoose.Schema(
   { _id: false }
 );
 
-const hammerResultSchema = new mongoose.Schema(
-  {
-    playerId: String,
-    playerName: String,
-    playerRole: String,
-    playerCountry: String,
-    status: { type: String, enum: ["SOLD", "UNSOLD"] },
-    teamId: { type: String, default: null },
-    teamName: { type: String, default: null },
-    teamShortName: { type: String, default: null },
-    teamColor: { type: String, default: null },
-    price: { type: Number, default: 0 },
-    timestamp: { type: Date, default: Date.now },
-  },
-  { _id: false }
-);
-
 const auctionRoomSchema = new mongoose.Schema(
   {
     roomCode: {
@@ -110,21 +82,21 @@ const auctionRoomSchema = new mongoose.Schema(
       unique: true,
       uppercase: true,
       trim: true,
+      index: true,
     },
-    roomName: {
+    title: {
       type: String,
-      default: "IPL Mega Auction Arena",
-      trim: true,
+      default: "IPL Mega Auction",
     },
     mode: {
       type: String,
-      enum: ["SOLO", "MULTIPLAYER"],
-      default: "MULTIPLAYER",
+      enum: ["mega", "sprint11", "sprint5"],
+      default: "mega",
     },
-    format: {
+    playType: {
       type: String,
-      enum: ["MEGA", "MINI"],
-      default: "MEGA",
+      enum: ["solo", "multiplayer"],
+      default: "multiplayer",
     },
     isPublic: {
       type: Boolean,
@@ -143,16 +115,36 @@ const auctionRoomSchema = new mongoose.Schema(
       enum: ["WAITING", "LIVE", "PAUSED", "COMPLETED"],
       default: "WAITING",
     },
-    teams: {
+    totalBudget: {
+      type: Number,
+      default: 120,
+    },
+    maxSquadSize: {
+      type: Number,
+      default: 25,
+    },
+    maxOverseas: {
+      type: Number,
+      default: 8,
+    },
+    roomTeams: {
       type: [roomTeamSchema],
       default: [],
     },
-    playerPool: {
-      type: [roomPlayerSchema],
+    availablePlayerIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Player" }],
       default: [],
     },
-    currentPlayerId: {
-      type: String,
+    unsoldPlayerIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Player" }],
+      default: [],
+    },
+    soldCount: {
+      type: Number,
+      default: 0,
+    },
+    currentPlayer: {
+      type: currentPlayerSnapshotSchema,
       default: null,
     },
     currentBid: {
@@ -163,21 +155,41 @@ const auctionRoomSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    highestBidderShortName: {
+      type: String,
+      default: null,
+    },
     bidCount: {
       type: Number,
       default: 0,
     },
+    bidHistory: {
+      type: [roomBidEntrySchema],
+      default: [],
+    },
+    passedTeamIds: {
+      type: [String],
+      default: [],
+    },
+    lastHammerResult: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    lastUndoSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     timerDuration: {
       type: Number,
-      default: 15,
+      default: 20,
       min: 5,
-      max: 60,
+      max: 120,
     },
     resetTimerOnBid: {
       type: Number,
       default: 8,
       min: 3,
-      max: 30,
+      max: 60,
     },
     timerEndsAt: {
       type: Date,
@@ -191,25 +203,13 @@ const auctionRoomSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
-    autoAdvance: {
-      type: Boolean,
-      default: true,
-    },
-    passedTeamIds: {
-      type: [String],
-      default: [],
-    },
-    bidHistory: {
-      type: [bidEntrySchema],
-      default: [],
-    },
-    lastHammerResult: {
-      type: hammerResultSchema,
-      default: null,
-    },
     roundNumber: {
       type: Number,
       default: 1,
+    },
+    scoutReport: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
     },
   },
   {
@@ -217,6 +217,6 @@ const auctionRoomSchema = new mongoose.Schema(
   }
 );
 
-auctionRoomSchema.index({ isPublic: 1, updatedAt: -1 });
+auctionRoomSchema.index({ isPublic: 1, status: 1, updatedAt: -1 });
 
 module.exports = mongoose.model("AuctionRoom", auctionRoomSchema);

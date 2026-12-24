@@ -1,43 +1,29 @@
 const express = require("express");
 const router = express.Router();
-const {
-  listRooms,
-  createRoom,
-  getRoom,
-  claimTeam,
-  startAuction,
-  nextPlayer,
-  bidInRoom,
-  passLot,
-  hammerInRoom,
-  pauseInRoom,
-  resumeInRoom,
-  updateRoomSettings,
-  requeueUnsold,
-  undoHammer,
-  resetRoom,
-  getRoomAnalytics,
-  getRoomRatings,
-} = require("../controllers/roomController");
-const { protect, optionalAuth } = require("../middleware/authMiddleware");
+const { optionalAuth } = require("../middleware/authMiddleware");
+const roomController = require("../controllers/roomController");
 
-router.get("/", listRooms);
-router.post("/", optionalAuth, createRoom);
-router.get("/:code", getRoom);
-router.get("/:code/analytics", getRoomAnalytics);
-router.get("/:code/ratings", getRoomRatings);
+router.use(optionalAuth);
 
-router.post("/:code/claim-team", protect, claimTeam);
-router.post("/:code/start", protect, startAuction);
-router.post("/:code/next", protect, nextPlayer);
-router.post("/:code/bid", protect, bidInRoom);
-router.post("/:code/pass", protect, passLot);
-router.post("/:code/hammer", protect, hammerInRoom);
-router.post("/:code/pause", protect, pauseInRoom);
-router.post("/:code/resume", protect, resumeInRoom);
-router.patch("/:code/settings", protect, updateRoomSettings);
-router.post("/:code/requeue-unsold", protect, requeueUnsold);
-router.post("/:code/undo", protect, undoHammer);
-router.post("/:code/reset", protect, resetRoom);
+router.get("/public", roomController.getPublicDirectory);
+router.post("/", roomController.createRoom);
+router.get("/:roomCode", roomController.getRoom);
+router.post("/:roomCode/join", roomController.claimTeam);
+router.post("/:roomCode/fill-bots", roomController.fillBots);
+router.post("/:roomCode/start", roomController.startRoom);
+router.post("/:roomCode/next", roomController.bringNextPlayer);
+router.post("/:roomCode/bid", roomController.placeBid);
+router.post("/:roomCode/hammer", roomController.hammerLot);
+router.post("/:roomCode/pass", roomController.passLot);
+router.post("/:roomCode/fast-forward", roomController.fastForwardLot);
+router.post("/:roomCode/simulate", roomController.simulateRemaining);
+router.post("/:roomCode/finish", roomController.finishEarly);
+router.post("/:roomCode/pause", roomController.pauseRoom);
+router.post("/:roomCode/resume", roomController.resumeRoom);
+router.patch("/:roomCode/settings", roomController.updateSettings);
+router.post("/:roomCode/requeue-unsold", roomController.requeueUnsold);
+router.post("/:roomCode/undo", roomController.undoHammer);
+router.post("/:roomCode/scout", roomController.generateScout);
+router.post("/:roomCode/trade", roomController.tradePlayers);
 
 module.exports = router;
