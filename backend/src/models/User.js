@@ -19,8 +19,14 @@ const userSchema = new mongoose.Schema(
 
     password: {
       type: String,
-      required: true,
       minlength: 6,
+      select: false,
+    },
+
+    googleId: {
+      type: String,
+      unique: true,
+      sparse: true,
       select: false,
     },
 
@@ -42,12 +48,19 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+userSchema.pre("validate", function () {
+  if (this.isNew && !this.password && !this.googleId) {
+    this.invalidate("password", "A password or Google account is required");
+  }
+});
+
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) return;
   this.password = await bcrypt.hash(this.password, 10);
 });
 
 userSchema.methods.comparePassword = async function (candidatePassword) {
+  if (!this.password) return false;
   return bcrypt.compare(candidatePassword, this.password);
 };
 

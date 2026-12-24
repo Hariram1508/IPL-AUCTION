@@ -57,6 +57,12 @@ export const AuthProvider = ({ children }) => {
     return data.user;
   };
 
+  const googleAuth = async (payload) => {
+    const { data } = await api.post("/auth/google", payload);
+    saveSession(data.token, data.user);
+    return data.user;
+  };
+
   const selectTeam = async (teamId) => {
     const { data } = await api.patch("/auth/select-team", { teamId });
     setUser(data.user);
@@ -75,6 +81,7 @@ export const AuthProvider = ({ children }) => {
         loading,
         login,
         register,
+        googleAuth,
         selectTeam,
         logout,
       }}

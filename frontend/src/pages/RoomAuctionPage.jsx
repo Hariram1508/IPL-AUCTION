@@ -22,7 +22,7 @@ import {
   History,
   MessageSquare,
 } from "lucide-react";
-import api, { getClientId } from "../services/api";
+import api from "../services/api";
 import { getSocket } from "../services/socket";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
@@ -55,7 +55,7 @@ const RoomAuctionPage = () => {
   const [inspectTeam, setInspectTeam] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const actorId = user?._id ? String(user._id) : getClientId();
+  const actorId = user?._id ? String(user._id) : "";
   const actorName = user?.name || "Manager";
 
   useEffect(() => {
@@ -174,6 +174,8 @@ const RoomAuctionPage = () => {
 
   const teams = roomState.roomTeams || [];
   const myTeam = teams.find((t) => t.ownerUserId === actorId && !t.isBot);
+  const isHost = Boolean(user && String(roomState.hostUserId) === String(user._id));
+  const isLegacyHost = /^(mgr_|guest_)/.test(String(roomState.hostUserId || ""));
   const player = roomState.currentPlayer;
   const highestBidder = roomState.highestBidder;
   const isLive = roomState.status === "LIVE" && Boolean(player);
@@ -249,7 +251,7 @@ const RoomAuctionPage = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!myTeam && (
+          {!myTeam && user?.role === "TEAM_OWNER" && (
             <select
               onChange={(e) => {
                 if (e.target.value) callApi("join", { teamId: e.target.value, userName: actorName }, "Claimed franchise!");
@@ -261,11 +263,46 @@ const RoomAuctionPage = () => {
                 Claim a Franchise to Bid...
               </option>
               {teams.map((t) => (
-                <option key={t.teamId} value={t.teamId} className="bg-[#0c0d10]">
+                <option
+                  key={t.teamId}
+                  value={t.teamId}
+                  disabled={Boolean(t.ownerUserId && !t.isBot)}
+                  className="bg-[#0c0d10]"
+                >
                   {t.shortName} — {t.name} ({t.isBot ? "Bot" : t.ownerUserId ? "Taken" : "Open"})
                 </option>
               ))}
             </select>
+          )}
+          {!myTeam && user?.role !== "TEAM_OWNER" && (
+            <Link
+              to="/auth"
+              className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+            >
+              {user ? "Switch to a Team Owner account" : "Sign in as a Team Owner to bid"}
+            </Link>
+          )}
+
+          {isLegacyHost && user?.role === "AUCTIONEER" && !isHost && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const { data } = await api.post(`/rooms/${code}/adopt`);
+                  setRoomState(data.roomState);
+                  addToast("Legacy room assigned to you as host.", "success");
+                } catch (err) {
+                  addToast(err.response?.data?.message || "Could not adopt room", "error");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-1.5 text-xs font-bold text-amber-200 disabled:opacity-50"
+            >
+              Adopt Legacy Room
+            </button>
           )}
 
           <Link
@@ -303,7 +340,7 @@ const RoomAuctionPage = () => {
                   <Sparkles className="h-4 w-4" />
                   Open AI Scout Summary
                 </button>
-                {(roomState.counts?.unsold || 0) > 0 && (
+                {isHost && (roomState.counts?.unsold || 0) > 0 && (
                   <button
                     type="button"
                     disabled={busy}
@@ -358,7 +395,7 @@ const RoomAuctionPage = () => {
                 Bring the next cricketer onto the podium or simulate multiple lots
                 instantly.
               </p>
-              <div className="flex flex-wrap justify-center gap-2.5">
+              {isHost && <div className="flex flex-wrap justify-center gap-2.5">
                 <button
                   type="button"
                   disabled={busy}
@@ -377,7 +414,12 @@ const RoomAuctionPage = () => {
                   <FastForward className="h-4 w-4" />
                   Simulate 10 Lots
                 </button>
-              </div>
+              </div>}
+              {!isHost && (
+                <p className="text-xs text-slate-500">
+                  Waiting for the room host to bring the next player.
+                </p>
+              )}
             </div>
           ) : (
             <motion.div
@@ -612,7 +654,7 @@ const RoomAuctionPage = () => {
           )}
 
           {/* Host / Simulation Controls */}
-          {!isCompleted && (
+          {isHost && !isCompleted && (
             <div className="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 {player ? (

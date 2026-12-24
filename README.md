@@ -23,6 +23,19 @@ A full-stack **CrickAuction-style IPL Mega Auction** simulator built with **Node
 
 ## Running Locally
 
+### Google Sign-In Setup
+
+Create a **Web application** OAuth client in Google Cloud Console. Add both your local frontend URL (`http://localhost:5173`) and deployed frontend origin to its authorized JavaScript origins, then set the same client ID in both environments:
+
+- Frontend: `VITE_GOOGLE_CLIENT_ID`
+- Backend: `GOOGLE_CLIENT_ID`
+
+Restart the frontend and backend after setting these values. Existing users can sign in with Google using their verified email; new users should switch to **Create account**, choose a role and franchise, then use Google sign-up. Email/password sign-in remains available.
+
+Auctioneer registration is restricted to email addresses listed in the backend `AUCTIONEER_EMAILS` comma-separated allowlist. Public sign-up cannot grant host privileges.
+
+Existing active rooms created before account-based host permissions can be recovered by signing in as an allowlisted Auctioneer and selecting **Adopt Legacy Room** on the room page. Adoption is only available for legacy anonymous-host room IDs; do not reseed or reset the database while active rooms need to be preserved.
+
 ### 1. Seed Database (Teams & Players)
 ```bash
 cd backend

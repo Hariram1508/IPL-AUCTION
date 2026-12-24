@@ -11,7 +11,7 @@ import {
   ArrowLeft,
   Sparkles,
 } from "lucide-react";
-import api, { getClientId } from "../services/api";
+import api from "../services/api";
 import { getSocket } from "../services/socket";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
@@ -29,7 +29,7 @@ const RoomLobbyPage = () => {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const actorId = user?._id ? String(user._id) : getClientId();
+  const actorId = user?._id ? String(user._id) : "";
   const actorName = user?.name || "Manager";
 
   useEffect(() => {
@@ -87,6 +87,11 @@ const RoomLobbyPage = () => {
   };
 
   const handleClaimTeam = async (teamId) => {
+    if (!user || user.role !== "TEAM_OWNER") {
+      addToast("Sign in as a Franchise Owner to claim a team.", "info");
+      navigate("/auth");
+      return;
+    }
     setBusy(true);
     try {
       const { data } = await api.post(`/rooms/${code}/join`, {
@@ -152,6 +157,7 @@ const RoomLobbyPage = () => {
   const myTeam = (roomState.roomTeams || []).find(
     (t) => t.ownerUserId === actorId && !t.isBot
   );
+  const isHost = Boolean(user && String(roomState.hostUserId) === String(user._id));
   const openCount = (roomState.roomTeams || []).filter((t) => !t.ownerUserId).length;
 
   return (
@@ -204,7 +210,7 @@ const RoomLobbyPage = () => {
             {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
           </button>
 
-          {openCount > 0 && (
+          {isHost && openCount > 0 && (
             <button
               type="button"
               disabled={busy}
@@ -216,15 +222,21 @@ const RoomLobbyPage = () => {
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleStart}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-black font-black text-xs uppercase tracking-wider shadow-[0_10px_30px_rgba(255,255,255,0.1)] cursor-pointer"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            Start Live Auction
-          </button>
+          {isHost ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleStart}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-black font-black text-xs uppercase tracking-wider shadow-[0_10px_30px_rgba(255,255,255,0.1)] cursor-pointer"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              Start Live Auction
+            </button>
+          ) : (
+            <span className="text-xs text-slate-500">
+              Waiting for the room host to start
+            </span>
+          )}
         </div>
       </div>
 
@@ -257,7 +269,13 @@ const RoomLobbyPage = () => {
               <button
                 key={t.teamId}
                 type="button"
-                disabled={busy || isTakenByOther}
+                disabled={
+                  busy ||
+                  isTakenByOther ||
+                  !user ||
+                  user.role !== "TEAM_OWNER" ||
+                  roomState.status !== "WAITING"
+                }
                 onClick={() => handleClaimTeam(t.teamId)}
                 className={`text-left rounded-2xl p-4 transition-all cursor-pointer active:scale-[0.98] disabled:cursor-not-allowed ${
                   isMine
@@ -301,6 +319,8 @@ const RoomLobbyPage = () => {
                     ? "Occupied"
                     : t.isBot
                     ? "Take Over from Bot"
+                    : !user || user.role !== "TEAM_OWNER"
+                    ? "Sign in as Owner to Claim"
                     : "Click to Claim"}
                 </div>
               </button>

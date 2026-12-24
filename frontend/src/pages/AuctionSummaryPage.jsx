@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import api from "../services/api";
+import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { ROLE_COLORS, formatCr } from "../utils/formatters";
 import { downloadSquadPosterPng } from "../utils/posterGenerator";
@@ -29,6 +30,7 @@ const MODE_LABELS = {
 const AuctionSummaryPage = () => {
   const { roomCode } = useParams();
   const code = String(roomCode || "").toUpperCase();
+  const { user } = useAuth();
   const { addToast } = useToast();
 
   const [roomState, setRoomState] = useState(null);
@@ -124,6 +126,7 @@ const AuctionSummaryPage = () => {
   const scout = roomState.scoutReport;
   const rankings = scout?.rankings || [];
   const modeLabel = MODE_LABELS[roomState.mode] || "IPL Auction";
+  const isHost = Boolean(user && String(roomState.hostUserId) === String(user._id));
 
   const activeTeam =
     teams.find((t) => String(t.teamId) === selectedTeamId) || teams[0];
@@ -174,14 +177,16 @@ const AuctionSummaryPage = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTradeOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-white cursor-pointer"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
-            Player Trade
-          </button>
+          {isHost && (
+            <button
+              type="button"
+              onClick={() => setTradeOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-white cursor-pointer"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              Player Trade
+            </button>
+          )}
 
           <button
             type="button"

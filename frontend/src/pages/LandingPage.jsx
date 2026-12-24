@@ -128,6 +128,15 @@ const LandingPage = () => {
   }, []);
 
   const handleLaunchRoom = async () => {
+    if (!user) {
+      addToast("Sign in as a Franchise Owner or Auctioneer to host a room.", "info");
+      navigate("/auth");
+      return;
+    }
+    if (user.role !== "TEAM_OWNER" && user.role !== "AUCTIONEER") {
+      addToast("A Franchise Owner or Auctioneer account is required to host.", "error");
+      return;
+    }
     if (!selectedTeamId) {
       addToast("Please select a franchise first", "error");
       return;

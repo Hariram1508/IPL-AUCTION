@@ -2,6 +2,7 @@ const AuctionRoom = require("../models/AuctionRoom");
 const Player = require("../models/Player");
 const Team = require("../models/Team");
 const { generateScoutReport } = require("./scoutService");
+const { getOwnedRoomTeam } = require("../utils/authPolicy");
 
 const MODE_CONFIG = {
   mini: {
@@ -387,6 +388,27 @@ const createRoom = async ({
   return serializeRoom(room);
 };
 
+const adoptLegacyRoom = (roomCode, { userId, userName }) =>
+  withRoomLock(roomCode, async () => {
+    const code = String(roomCode).toUpperCase().trim();
+    const room = await AuctionRoom.findOne({ roomCode: code });
+    if (!room) throw createServiceError("Room not found", 404);
+    if (!userId) throw createServiceError("Sign in as an Auctioneer to adopt a room", 401);
+    if (!["WAITING", "LIVE", "PAUSED"].includes(room.status)) {
+      throw createServiceError("Only active rooms can be adopted", 409);
+    }
+
+    const previousHostId = String(room.hostUserId || "");
+    if (!/^(mgr_|guest_)/.test(previousHostId)) {
+      throw createServiceError("This room already has an authenticated host", 409);
+    }
+
+    room.hostUserId = String(userId);
+    room.hostName = userName;
+    await room.save();
+    return emitRoomState(room);
+  });
+
 const getRoom = async (roomCode) => {
   const code = String(roomCode).toUpperCase().trim();
   const room = await AuctionRoom.findOne({ roomCode: code });
@@ -446,6 +468,10 @@ const claimTeam = (roomCode, { teamId, userId, userName }) =>
     const code = String(roomCode).toUpperCase().trim();
     const room = await AuctionRoom.findOne({ roomCode: code });
     if (!room) throw createServiceError("Room not found", 404);
+    if (!userId) throw createServiceError("Sign in before claiming a franchise", 401);
+    if (room.status !== "WAITING") {
+      throw createServiceError("Franchises can only be claimed before the auction starts", 409);
+    }
 
     const target = room.roomTeams.find((t) => String(t.teamId) === String(teamId));
     if (!target) throw createServiceError("Franchise not found in room", 404);
@@ -478,6 +504,9 @@ const fillEmptyTeamsWithBots = (roomCode) =>
     const code = String(roomCode).toUpperCase().trim();
     const room = await AuctionRoom.findOne({ roomCode: code });
     if (!room) throw createServiceError("Room not found", 404);
+    if (room.status !== "WAITING") {
+      throw createServiceError("AI teams can only be assigned before the auction starts", 409);
+    }
 
     for (const t of room.roomTeams) {
       if (!t.ownerUserId) {
@@ -574,7 +603,7 @@ const bringNextPlayer = (roomCode, opts = {}) =>
 
 const placeRoomBidInternal = async (
   room,
-  { teamId, amount, bidderName = "Manager", isAI = false }
+  { teamId, amount, bidderName = "Manager", userId = null, isAI = false }
 ) => {
   if (room.status !== "LIVE" || !room.currentPlayer) {
     throw createServiceError("Auction lot is not currently live", 400);
@@ -582,6 +611,9 @@ const placeRoomBidInternal = async (
 
   const team = room.roomTeams.find((t) => String(t.teamId) === String(teamId));
   if (!team) throw createServiceError("Franchise not found in room", 404);
+  if (!isAI && getOwnedRoomTeam(room, userId) !== team) {
+    throw createServiceError("You can only bid for the franchise you claimed", 403);
+  }
 
   if (String(room.highestBidderTeamId) === String(team.teamId)) {
     throw createServiceError("Your franchise already holds the highest bid", 400);
@@ -769,7 +801,7 @@ const hammerCurrentPlayer = (roomCode, { forcedStatus = null, autoAdvance = fals
     return finalizeCurrentLotInternal(room, forcedStatus, autoAdvance);
   });
 
-const passCurrentLot = (roomCode, { teamId }) =>
+const passCurrentLot = (roomCode, { teamId, userId }) =>
   withRoomLock(roomCode, async () => {
     const code = String(roomCode).toUpperCase().trim();
     const room = await AuctionRoom.findOne({ roomCode: code });
@@ -779,6 +811,10 @@ const passCurrentLot = (roomCode, { teamId }) =>
     }
 
     const tId = String(teamId);
+    const team = room.roomTeams.find((t) => String(t.teamId) === tId);
+    if (!team || getOwnedRoomTeam(room, userId) !== team) {
+      throw createServiceError("You can only pass for the franchise you claimed", 403);
+    }
     if (String(room.highestBidderTeamId) === tId) {
       throw createServiceError("Highest bidder cannot pass their own bid", 400);
     }
@@ -1187,6 +1223,7 @@ module.exports = {
   MODE_CONFIG,
   initRoomEngine,
   createRoom,
+  adoptLegacyRoom,
   getRoom,
   getPublicRoomsAndStats,
   claimTeam,

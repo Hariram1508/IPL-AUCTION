@@ -1,15 +1,5 @@
 const roomService = require("../services/roomService");
-
-const getActorId = (req) => {
-  if (req.user?._id) return String(req.user._id);
-  const clientId = req.headers["x-client-id"] || req.body?.clientId;
-  return clientId ? String(clientId) : `guest_${req.ip}`;
-};
-
-const getActorName = (req) => {
-  if (req.user?.name) return req.user.name;
-  return req.body?.userName || req.body?.hostName || "Guest Manager";
-};
+const Team = require("../models/Team");
 
 const createRoom = async (req, res, next) => {
   try {
@@ -24,14 +14,27 @@ const createRoom = async (req, res, next) => {
       autoStart = false,
     } = req.body || {};
 
+    if (req.user.role === "TEAM_OWNER" && !teamId) {
+      return res.status(400).json({
+        success: false,
+        message: "Select a franchise before creating an auction room",
+      });
+    }
+    if (req.user.role === "TEAM_OWNER" && !(await Team.exists({ _id: teamId }))) {
+      return res.status(404).json({
+        success: false,
+        message: "Selected franchise not found",
+      });
+    }
+
     const roomState = await roomService.createRoom({
       mode,
       playType,
       isPublic,
       title,
-      hostUserId: getActorId(req),
-      hostName: getActorName(req),
-      teamId,
+      hostUserId: String(req.user._id),
+      hostName: req.user.name,
+      teamId: req.user.role === "TEAM_OWNER" ? teamId : null,
       timerDuration,
       autoFillBots,
       autoStart,
@@ -58,6 +61,18 @@ const getPublicDirectory = async (req, res, next) => {
   }
 };
 
+const adoptLegacyRoom = async (req, res, next) => {
+  try {
+    const roomState = await roomService.adoptLegacyRoom(req.params.roomCode, {
+      userId: String(req.user._id),
+      userName: req.user.name,
+    });
+    res.status(200).json({ success: true, roomState });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const getRoom = async (req, res, next) => {
   try {
     const roomState = await roomService.getRoom(req.params.roomCode);
@@ -78,8 +93,8 @@ const claimTeam = async (req, res, next) => {
     }
     const roomState = await roomService.claimTeam(req.params.roomCode, {
       teamId,
-      userId: getActorId(req),
-      userName: getActorName(req),
+      userId: String(req.user._id),
+      userName: req.user.name,
     });
     res.status(200).json({ success: true, roomState });
   } catch (error) {
@@ -119,14 +134,12 @@ const bringNextPlayer = async (req, res, next) => {
 
 const placeBid = async (req, res, next) => {
   try {
-    const { teamId, amount } = req.body || {};
-    if (!teamId) {
-      return res.status(400).json({ success: false, message: "teamId is required" });
-    }
+    const { amount } = req.body || {};
     const roomState = await roomService.placeBid(req.params.roomCode, {
-      teamId,
+      teamId: req.roomTeam.teamId,
       amount,
-      bidderName: getActorName(req),
+      bidderName: req.user.name,
+      userId: String(req.user._id),
       isAI: false,
     });
     res.status(200).json({ success: true, roomState });
@@ -149,12 +162,9 @@ const hammerLot = async (req, res, next) => {
 
 const passLot = async (req, res, next) => {
   try {
-    const { teamId } = req.body || {};
-    if (!teamId) {
-      return res.status(400).json({ success: false, message: "teamId is required" });
-    }
     const roomState = await roomService.passCurrentLot(req.params.roomCode, {
-      teamId,
+      teamId: req.roomTeam.teamId,
+      userId: String(req.user._id),
     });
     res.status(200).json({ success: true, roomState });
   } catch (error) {
@@ -264,6 +274,7 @@ const tradePlayers = async (req, res, next) => {
 
 module.exports = {
   createRoom,
+  adoptLegacyRoom,
   getPublicDirectory,
   getRoom,
   claimTeam,

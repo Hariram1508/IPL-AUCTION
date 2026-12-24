@@ -112,12 +112,9 @@ const auctionSocket = (io) => {
           return;
         }
 
-        let teamId = null;
-        if (socket.user.role === "TEAM_OWNER") {
-          teamId = socket.user.team?._id || socket.user.team;
-        } else if (socket.user.role === "AUCTIONEER" && payload.teamId) {
-          teamId = payload.teamId;
-        }
+        const teamId = socket.user.role === "TEAM_OWNER"
+          ? socket.user.team?._id || socket.user.team
+          : null;
 
         if (!teamId) {
           socket.emit("auction-error", {
@@ -170,10 +167,17 @@ const auctionSocket = (io) => {
     socket.on("room-bid", async ({ roomCode, teamId, amount, bidderName } = {}) => {
       try {
         if (!roomCode || !teamId) return;
+        if (!socket.user || socket.user.role !== "TEAM_OWNER") {
+          socket.emit("auction-error", {
+            message: "Sign in as a Team Owner to bid",
+          });
+          return;
+        }
         await roomService.placeBid(roomCode, {
           teamId,
           amount,
-          bidderName: socket.user?.name || bidderName || "Manager",
+          bidderName: socket.user.name,
+          userId: String(socket.user._id),
           isAI: false,
         });
       } catch (err) {
@@ -184,7 +188,16 @@ const auctionSocket = (io) => {
     socket.on("room-pass", async ({ roomCode, teamId } = {}) => {
       try {
         if (!roomCode || !teamId) return;
-        await roomService.passCurrentLot(roomCode, { teamId });
+        if (!socket.user || socket.user.role !== "TEAM_OWNER") {
+          socket.emit("auction-error", {
+            message: "Sign in as a Team Owner to pass",
+          });
+          return;
+        }
+        await roomService.passCurrentLot(roomCode, {
+          teamId,
+          userId: String(socket.user._id),
+        });
       } catch (err) {
         socket.emit("auction-error", { message: err.message || "Pass failed" });
       }
