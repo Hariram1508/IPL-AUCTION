@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Gavel, Eye, ShieldAlert } from "lucide-react";
+import { Eye, ShieldAlert } from "lucide-react";
+import { Link } from "react-router-dom";
 import api from "../services/api";
 import { getSocket } from "../services/socket";
 import { useAuth } from "../context/AuthContext";
@@ -17,7 +18,7 @@ const AuctionRoomPage = ({
   setAuctionState,
   setOnlineCount,
 }) => {
-  const { user, quickJoin } = useAuth();
+  const { user } = useAuth();
   const { addToast } = useToast();
 
   const [teams, setTeams] = useState([]);
@@ -223,45 +224,21 @@ const AuctionRoomPage = ({
         </AnimatePresence>
       </div>
 
-      {/* Role Switch / Quick Join Banner if Guest */}
+      {/* Account prompt for guests */}
       {!user && (
         <div className="rounded-2xl border border-sky-500/35 bg-sky-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm text-sky-200">
             <Eye className="h-4 w-4 text-sky-400 shrink-0" />
             <span>
-              You are viewing as a <strong>Spectator</strong>. Join as an Auctioneer or pick a
-              Franchise to bid!
+              Sign in or create an account to take part in the auction.
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                quickJoin({ role: "AUCTIONEER" }).then(() =>
-                  addToast("Switched to Auctioneer mode", "success")
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
-            >
-              <Gavel className="h-3.5 w-3.5" />
-              Become Auctioneer
-            </button>
-            {teams.slice(0, 3).map((t) => (
-              <button
-                key={t._id}
-                type="button"
-                onClick={() =>
-                  quickJoin({ role: "TEAM_OWNER", teamId: t._id }).then(() =>
-                    addToast(`Claimed ${t.shortName}!`, "success")
-                  )
-                }
-                className="px-2.5 py-1.5 rounded-lg font-bold text-xs text-slate-950 cursor-pointer"
-                style={{ backgroundColor: t.primaryColor }}
-              >
-                Bid as {t.shortName}
-              </button>
-            ))}
-          </div>
+          <Link
+            to="/auth"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-slate-950 font-bold text-xs"
+          >
+            Sign in / Register
+          </Link>
         </div>
       )}
 

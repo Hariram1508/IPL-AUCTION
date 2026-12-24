@@ -107,7 +107,7 @@ const auctionSocket = (io) => {
       try {
         if (!socket.user) {
           socket.emit("auction-error", {
-            message: "Please sign in or quick-join as a Team Owner to bid",
+            message: "Please sign in as a Team Owner to bid",
           });
           return;
         }

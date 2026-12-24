@@ -7,8 +7,8 @@
     "dev": "nodemon src/server.js",
     "seed": "node src/seed.js",
     "seed:players": "node src/SeedPlayers.js",
-    "seed:rooms": "node src/seedDemoRooms.js",
-    "seed:all": "node src/seed.js && node src/SeedPlayers.js && node src/seedDemoRooms.js"
+    "seed:all": "node src/seed.js && node src/SeedPlayers.js",
+    "cleanup:demo": "node src/cleanupDemoData.js"
   },
   "keywords": [],
   "author": "",

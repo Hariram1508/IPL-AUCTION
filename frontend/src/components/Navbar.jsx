@@ -13,7 +13,6 @@ import {
   Menu,
   X,
   BookOpen,
-  Sparkles,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { soundFX } from "../utils/sound";
@@ -32,8 +31,6 @@ const Navbar = () => {
 
   const navItems = [
     { to: "/", label: "Arena", icon: Home },
-    { to: "/lobby/DEMO26", label: "Demo Lobby", icon: Gavel },
-    { to: "/summary/SHOW26", label: "Scout Showcase", icon: Sparkles },
     { to: "/teams", label: "Franchises", icon: Trophy },
     { to: "/players", label: "Players", icon: Users },
     { to: "/analytics", label: "Stats", icon: BarChart3 },

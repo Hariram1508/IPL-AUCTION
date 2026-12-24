@@ -13,7 +13,6 @@ const formatUser = (user) => ({
   email: user.email,
   role: user.role,
   team: user.team || null,
-  isDemoUser: Boolean(user.isDemoUser),
 });
 
 const register = async (req, res, next) => {
@@ -121,65 +120,6 @@ const login = async (req, res, next) => {
   }
 };
 
-const quickJoin = async (req, res, next) => {
-  try {
-    const { role = "SPECTATOR", teamId = null, name = "" } = req.body;
-
-    const allowedRoles = ["AUCTIONEER", "TEAM_OWNER", "SPECTATOR"];
-    if (!allowedRoles.includes(role)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid role",
-      });
-    }
-
-    let team = null;
-    let displayName = name.trim();
-
-    if (role === "TEAM_OWNER") {
-      if (!teamId) {
-        return res.status(400).json({
-          success: false,
-          message: "Select a franchise to join as Team Owner",
-        });
-      }
-      team = await Team.findById(teamId);
-      if (!team) {
-        return res.status(404).json({
-          success: false,
-          message: "Franchise not found",
-        });
-      }
-      if (!displayName) displayName = `${team.shortName} Owner`;
-    } else if (role === "AUCTIONEER") {
-      if (!displayName) displayName = "Chief Auctioneer";
-    } else {
-      if (!displayName) displayName = "IPL Spectator";
-    }
-
-    const slug = `${role.toLowerCase()}-${team ? team.shortName.toLowerCase() : "room"}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const user = await User.create({
-      name: displayName,
-      email: `${slug}@demo.iplauction.local`,
-      password: `demo_${Date.now()}_${Math.random()}`,
-      role,
-      team: team ? team._id : null,
-      isDemoUser: true,
-    });
-
-    await user.populate("team");
-    const token = signToken(user._id);
-
-    res.status(200).json({
-      success: true,
-      token,
-      user: formatUser(user),
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
 const getMe = async (req, res) => {
   res.status(200).json({
     success: true,
@@ -229,7 +169,6 @@ const selectTeam = async (req, res, next) => {
 module.exports = {
   register,
   login,
-  quickJoin,
   getMe,
   selectTeam,
 };

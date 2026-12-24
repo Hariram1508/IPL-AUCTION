@@ -28,7 +28,7 @@ const MODE_LABELS = {
 
 const AuctionSummaryPage = () => {
   const { roomCode } = useParams();
-  const code = String(roomCode || "SHOW26").toUpperCase();
+  const code = String(roomCode || "").toUpperCase();
   const { addToast } = useToast();
 
   const [roomState, setRoomState] = useState(null);

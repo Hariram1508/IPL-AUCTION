@@ -36,10 +36,6 @@ const userSchema = new mongoose.Schema(
       default: null,
     },
 
-    isDemoUser: {
-      type: Boolean,
-      default: false,
-    },
   },
   {
     timestamps: true,

@@ -39,13 +39,13 @@ const GuidePage = () => {
     <div className="max-w-5xl mx-auto px-4 py-10 space-y-8">
       <div className="space-y-2">
         <span className="font-pixel text-[10px] px-2.5 py-1 rounded bg-white/10 text-slate-300 uppercase">
-          Rulebook & Demo Guide
+          Rulebook
         </span>
         <h1 className="font-pixel text-2xl sm:text-3xl text-white uppercase">
           How CrickAuction Works
         </h1>
         <p className="text-sm text-slate-400">
-          Everything you need to run a smooth live IPL Mega Auction demo.
+          Set up a room, invite friends, and run your own auction.
         </p>
       </div>
 
@@ -65,7 +65,7 @@ const GuidePage = () => {
         <div>
           <h2 className="font-bold text-white">Ready to test the full flow?</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Launch a 5-Player Sprint solo room or view the completed #SHOW26 Scout Summary.
+            Create a private room and share its code with your friends.
           </p>
         </div>
         <div className="flex gap-2.5">
@@ -76,10 +76,10 @@ const GuidePage = () => {
             Go to Arena Hub
           </Link>
           <Link
-            to="/summary/SHOW26"
+            to="/auth"
             className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white font-bold text-xs"
           >
-            View #SHOW26
+            Sign in / Register
           </Link>
         </div>
       </div>

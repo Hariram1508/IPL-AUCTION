@@ -40,7 +40,7 @@ const REACTIONS = ["🔥", "🔨", "💰", "👏", "🤯", "🏏"];
 
 const RoomAuctionPage = () => {
   const { roomCode } = useParams();
-  const code = String(roomCode || "DEMO26").toUpperCase();
+  const code = String(roomCode || "").toUpperCase();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { addToast } = useToast();
@@ -375,7 +375,7 @@ const RoomAuctionPage = () => {
                   className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-white font-bold text-xs cursor-pointer"
                 >
                   <FastForward className="h-4 w-4" />
-                  Sim 10 Lots (Quick Demo)
+                  Simulate 10 Lots
                 </button>
               </div>
             </div>

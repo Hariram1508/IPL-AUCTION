@@ -220,7 +220,7 @@ const seedPlayers = async () => {
 
     const count = await Player.countDocuments();
 
-    console.log("Demo players seeded successfully!");
+    console.log("Player records seeded successfully!");
     console.log("Total players:", count);
 
     await mongoose.disconnect();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   Gavel,
   Trophy,
@@ -16,12 +16,9 @@ import { useToast } from "../context/ToastContext";
 import { formatCr } from "../utils/formatters";
 
 const LobbyPage = ({ auctionState }) => {
-  const { user, quickJoin } = useAuth();
+  const { user } = useAuth();
   const { addToast } = useToast();
-  const navigate = useNavigate();
-
   const [teams, setTeams] = useState([]);
-  const [joiningKey, setJoiningKey] = useState("");
 
   useEffect(() => {
     const loadTeams = async () => {
@@ -34,20 +31,6 @@ const LobbyPage = ({ auctionState }) => {
     };
     loadTeams();
   }, [addToast]);
-
-  const handleQuickJoin = async ({ role, teamId = null, label }) => {
-    const key = teamId || role;
-    setJoiningKey(key);
-    try {
-      await quickJoin({ role, teamId });
-      addToast(`Entered arena as ${label}`, "success");
-      navigate("/auction");
-    } catch (err) {
-      addToast(err.response?.data?.message || "Failed to join arena", "error");
-    } finally {
-      setJoiningKey("");
-    }
-  };
 
   const counts = auctionState?.counts || { available: 0, sold: 0, unsold: 0, total: 0 };
 
@@ -87,39 +70,24 @@ const LobbyPage = ({ auctionState }) => {
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               ) : (
-                <button
-                  type="button"
-                  disabled={Boolean(joiningKey)}
-                  onClick={() =>
-                    handleQuickJoin({ role: "AUCTIONEER", label: "Chief Auctioneer" })
-                  }
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm transition shadow-lg shadow-amber-500/20 cursor-pointer"
+                <Link
+                  to="/auth"
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm transition shadow-lg shadow-amber-500/20"
                 >
                   <Gavel className="h-4 w-4" />
-                  {joiningKey === "AUCTIONEER"
-                    ? "Starting..."
-                    : "Quick-Start as Auctioneer"}
-                </button>
+                  Sign in / Register
+                </Link>
               )}
 
-              <button
-                type="button"
-                disabled={Boolean(joiningKey)}
-                onClick={() =>
-                  handleQuickJoin({ role: "SPECTATOR", label: "Spectator" })
-                }
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200 font-bold text-sm transition cursor-pointer"
-              >
-                <Eye className="h-4 w-4 text-sky-400" />
-                Watch Live Broadcast
-              </button>
-
-              <Link
-                to="/auth"
-                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl text-xs font-bold text-slate-300 hover:text-white underline underline-offset-4"
-              >
-                Sign in / Register Account
-              </Link>
+              {user && (
+                <Link
+                  to="/"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200 font-bold text-sm transition"
+                >
+                  <Eye className="h-4 w-4 text-sky-400" />
+                  Browse Rooms
+                </Link>
+              )}
             </div>
           </div>
 
@@ -199,17 +167,9 @@ const LobbyPage = ({ auctionState }) => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           {teams.map((team) => (
-            <button
+            <Link
               key={team._id}
-              type="button"
-              disabled={Boolean(joiningKey)}
-              onClick={() =>
-                handleQuickJoin({
-                  role: "TEAM_OWNER",
-                  teamId: team._id,
-                  label: `${team.shortName} Owner`,
-                })
-              }
+              to="/auth"
               className="group text-left rounded-2xl border border-slate-800 bg-slate-900/75 hover:bg-slate-900 hover:border-slate-600 p-4 transition-all hover:-translate-y-0.5 cursor-pointer"
             >
               <div
@@ -237,10 +197,10 @@ const LobbyPage = ({ auctionState }) => {
               <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
                 <span>Squad: {team.squadCount ?? 0}/25</span>
                 <span className="text-sky-400 font-semibold group-hover:underline">
-                  {joiningKey === team._id ? "Joining..." : "Bid as Team →"}
+                  Sign in to bid →
                 </span>
               </div>
-            </button>
+            </Link>
           ))}
         </div>
       </section>

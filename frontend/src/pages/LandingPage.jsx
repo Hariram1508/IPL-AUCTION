@@ -3,13 +3,11 @@ import { useNavigate, Link } from "react-router-dom";
 import {
   Bot,
   Users,
-  Trophy,
   Zap,
   ArrowRight,
   Sparkles,
   Globe,
   Lock,
-  Play,
   Download,
   ArrowLeftRight,
   Gavel,
@@ -58,7 +56,7 @@ const MODES = [
     badge: "FAST DEMO",
     budget: "₹40 Cr",
     squad: "5 Players • 2 OS",
-    desc: "Rapid 3-minute auction format ideal for live demos, quick battles & instant Scout ratings.",
+    desc: "A fast five-player auction for quick matches with friends or AI franchises.",
   },
 ];
 
@@ -80,7 +78,7 @@ const LandingPage = () => {
   const [playType, setPlayType] = useState("solo");
   const [isPublic, setIsPublic] = useState(true);
   const [selectedTeamId, setSelectedTeamId] = useState("");
-  const [managerName, setManagerName] = useState(user?.name || "Demo Manager");
+  const [managerName, setManagerName] = useState(user?.name || "");
   const [timerDuration, setTimerDuration] = useState(20);
   const [joinCode, setJoinCode] = useState("");
   const [launching, setLaunching] = useState(false);
@@ -142,7 +140,7 @@ const LandingPage = () => {
         playType,
         isPublic: isSolo ? false : isPublic,
         teamId: selectedTeamId,
-        hostName: managerName.trim() || "Demo Manager",
+        hostName: managerName.trim() || user?.name || "Auction Host",
         timerDuration,
         autoFillBots: isSolo,
         autoStart: isSolo,
@@ -168,10 +166,6 @@ const LandingPage = () => {
     e.preventDefault();
     const cleaned = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!cleaned) return;
-    if (cleaned === "SHOW26") {
-      navigate("/summary/SHOW26");
-      return;
-    }
     navigate(`/lobby/${cleaned}`);
   };
 
@@ -193,24 +187,6 @@ const LandingPage = () => {
           autonomous AI franchise managers solo. Draft under real purse & overseas
           rules, then evaluate your roster with AI Scout Ratings (0–100).
         </p>
-
-        {/* Quick Demo Shortcuts */}
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-          <Link
-            to="/lobby/DEMO26"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white hover:bg-slate-200 text-black font-bold text-xs uppercase tracking-wider shadow-[0_10px_30px_rgba(255,255,255,0.08)] transition active:scale-[0.98]"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            Open Live Demo Lobby (#DEMO26)
-          </Link>
-          <Link
-            to="/summary/SHOW26"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-xs uppercase tracking-wider transition active:scale-[0.98]"
-          >
-            <Trophy className="h-3.5 w-3.5" />
-            View AI Scout Showcase (#SHOW26)
-          </Link>
-        </div>
 
         {/* Platform Stats Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-w-2xl mx-auto pt-2">
@@ -343,7 +319,7 @@ const LandingPage = () => {
                 type="text"
                 value={managerName}
                 onChange={(e) => setManagerName(e.target.value)}
-                placeholder="Your Manager Name"
+                placeholder="Your name"
                 className="rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-white/30"
               />
 
@@ -388,23 +364,7 @@ const LandingPage = () => {
               Join Existing Room
             </div>
             <p className="text-xs text-slate-400">
-              Have a room code from a friend? Enter it below (try{" "}
-              <button
-                type="button"
-                onClick={() => setJoinCode("DEMO26")}
-                className="text-white font-bold underline cursor-pointer"
-              >
-                DEMO26
-              </button>{" "}
-              or{" "}
-              <button
-                type="button"
-                onClick={() => setJoinCode("SHOW26")}
-                className="text-white font-bold underline cursor-pointer"
-              >
-                SHOW26
-              </button>
-              ).
+              Enter the room code shared by your friend.
             </p>
             <form onSubmit={handleJoinByCode} className="flex gap-2">
               <input
@@ -412,7 +372,7 @@ const LandingPage = () => {
                 maxLength={8}
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                placeholder="ENTER CODE (E.G. DEMO26)"
+                placeholder="ENTER ROOM CODE"
                 className="flex-1 rounded-xl bg-black/60 border border-white/15 px-3.5 py-2.5 font-pixel text-xs text-white placeholder-slate-600 focus:outline-none focus:border-white/40 uppercase"
               />
               <button
