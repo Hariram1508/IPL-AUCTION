@@ -104,6 +104,7 @@ const toPlayerSnapshot = (player) => ({
   wickets: player.wickets || 0,
   strikeRate: player.strikeRate || 0,
   economy: player.economy || 0,
+  statsAvailable: player.statsAvailable !== false,
 });
 
 const serializeRoom = (roomDoc) => {
@@ -324,6 +325,7 @@ const createRoom = async ({
             wickets: player.wickets || 0,
             strikeRate: player.strikeRate || 0,
             economy: player.economy || 0,
+            statsAvailable: player.statsAvailable !== false,
           });
         }
         candidateIndex += teams.length;

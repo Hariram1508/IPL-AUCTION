@@ -29,6 +29,10 @@ cd backend
 npm run seed:all
 ```
 
+The player seed loads the 68 players listed as sold on the IPL 2027 auction page. This is an auction-sold player pool, not the complete registration list or final franchise squads. The source does not provide career statistics or playing styles, so those values are marked unavailable rather than shown as verified zeroes. Refreshing the pool removes obsolete sample-player records while preserving other custom players; run it only when no auction rooms are active.
+
+Source: [IPL 2027 auction sold players](https://www.iplt20.com/auction/2027/sold).
+
 To remove any old seeded demo rooms and unused quick-join accounts from the configured database:
 ```bash
 npm run cleanup:demo

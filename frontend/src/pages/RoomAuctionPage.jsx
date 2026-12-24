@@ -468,25 +468,25 @@ const RoomAuctionPage = () => {
                       <div className="rounded-xl bg-white/[0.03] border border-white/10 py-1.5 px-2">
                         <div className="text-[10px] text-slate-500">MAT</div>
                         <div className="text-xs font-bold text-white tabular-nums">
-                          {player.iplMatches || 0}
+                          {player.statsAvailable === false ? "—" : player.iplMatches || 0}
                         </div>
                       </div>
                       <div className="rounded-xl bg-white/[0.03] border border-white/10 py-1.5 px-2">
                         <div className="text-[10px] text-slate-500">RUNS</div>
                         <div className="text-xs font-bold text-white tabular-nums">
-                          {player.runs || 0}
+                          {player.statsAvailable === false ? "—" : player.runs || 0}
                         </div>
                       </div>
                       <div className="rounded-xl bg-white/[0.03] border border-white/10 py-1.5 px-2">
                         <div className="text-[10px] text-slate-500">SR</div>
                         <div className="text-xs font-bold text-white tabular-nums">
-                          {player.strikeRate || 0}
+                          {player.statsAvailable === false ? "—" : player.strikeRate || 0}
                         </div>
                       </div>
                       <div className="rounded-xl bg-white/[0.03] border border-white/10 py-1.5 px-2">
                         <div className="text-[10px] text-slate-500">WKTS</div>
                         <div className="text-xs font-bold text-white tabular-nums">
-                          {player.wickets || 0}
+                          {player.statsAvailable === false ? "—" : player.wickets || 0}
                         </div>
                       </div>
                     </div>

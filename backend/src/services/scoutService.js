@@ -51,11 +51,14 @@ const evaluateSingleTeam = (team, mode = "mega", totalBudget = 120) => {
   let totalRuns = 0;
   let totalWickets = 0;
   let totalMatches = 0;
+  let playersWithStats = 0;
 
   for (const p of squad) {
     if (roleCounts[p.role] !== undefined) roleCounts[p.role] += 1;
     if (p.isOverseas) overseasCount += 1;
     if (p.category === "Marquee") marqueeCount += 1;
+    if (p.statsAvailable === false) continue;
+    playersWithStats += 1;
     totalRuns += Number(p.runs) || 0;
     totalWickets += Number(p.wickets) || 0;
     totalMatches += Number(p.iplMatches) || 0;
@@ -85,10 +88,12 @@ const evaluateSingleTeam = (team, mode = "mega", totalBudget = 120) => {
   score += Math.min(11, battingOptions * (mode === "sprint5" ? 3.7 : 1.8));
 
   // 3. Star Quality & Experience (25 pts)
-  const avgMatches = totalMatches / Math.max(1, squad.length);
-  score += Math.min(12, (avgMatches / 75) * 12);
+  const avgMatches = totalMatches / Math.max(1, playersWithStats);
+  if (playersWithStats > 0) {
+    score += Math.min(12, (avgMatches / 75) * 12);
+    score += Math.min(5, (totalRuns / 10000) * 3 + (totalWickets / 400) * 2);
+  }
   score += Math.min(8, marqueeCount * 3.5);
-  score += Math.min(5, (totalRuns / 10000) * 3 + (totalWickets / 400) * 2);
 
   // 4. Purse & Overseas Efficiency (15 pts)
   const purseUtilization = spent / Math.max(1, totalBudget);

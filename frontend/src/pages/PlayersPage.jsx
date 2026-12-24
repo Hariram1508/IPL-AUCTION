@@ -258,7 +258,10 @@ const PlayersPage = () => {
                         )}
                       </div>
                       <div className="text-xs text-slate-400 mt-0.5">
-                        {p.country} • Set {p.setNumber || 1} • {p.iplMatches || 0} IPL Matches
+                        {p.country} • Set {p.setNumber || 1} •{" "}
+                        {p.statsAvailable === false
+                          ? "Career stats unavailable"
+                          : `${p.iplMatches || 0} IPL Matches`}
                       </div>
                     </div>
 

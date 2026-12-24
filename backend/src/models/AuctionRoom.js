@@ -16,6 +16,7 @@ const squadPlayerSchema = new mongoose.Schema(
     wickets: { type: Number, default: 0 },
     strikeRate: { type: Number, default: 0 },
     economy: { type: Number, default: 0 },
+    statsAvailable: { type: Boolean, default: true },
   },
   { _id: false }
 );
@@ -56,6 +57,7 @@ const currentPlayerSnapshotSchema = new mongoose.Schema(
     wickets: Number,
     strikeRate: Number,
     economy: Number,
+    statsAvailable: { type: Boolean, default: true },
   },
   { _id: false }
 );

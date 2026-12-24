@@ -257,28 +257,33 @@ const PlayerPodiumCard = ({
               <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2 text-center">
                 <div className="text-[10px] text-slate-400 uppercase">Matches</div>
                 <div className="text-sm font-bold text-white tabular-nums">
-                  {player.iplMatches || 0}
+                  {player.statsAvailable === false ? "—" : player.iplMatches || 0}
                 </div>
               </div>
               <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2 text-center">
                 <div className="text-[10px] text-slate-400 uppercase">Runs</div>
                 <div className="text-sm font-bold text-white tabular-nums">
-                  {player.runs || 0}
+                  {player.statsAvailable === false ? "—" : player.runs || 0}
                 </div>
               </div>
               <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2 text-center">
                 <div className="text-[10px] text-slate-400 uppercase">SR</div>
                 <div className="text-sm font-bold text-sky-300 tabular-nums">
-                  {player.strikeRate || 0}
+                  {player.statsAvailable === false ? "—" : player.strikeRate || 0}
                 </div>
               </div>
               <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2 text-center">
                 <div className="text-[10px] text-slate-400 uppercase">Wkts</div>
                 <div className="text-sm font-bold text-rose-300 tabular-nums">
-                  {player.wickets || 0}
+                  {player.statsAvailable === false ? "—" : player.wickets || 0}
                 </div>
               </div>
             </div>
+            {player.statsAvailable === false && (
+              <p className="mt-1 text-[10px] text-slate-500">
+                Career statistics were not provided in the auction source.
+              </p>
+            )}
           </div>
         </div>
 

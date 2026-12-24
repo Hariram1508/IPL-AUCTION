@@ -124,6 +124,7 @@ const createPlayer = async (req, res, next) => {
       wickets: wickets ? Number(wickets) : 0,
       strikeRate: strikeRate ? Number(strikeRate) : 0,
       economy: economy ? Number(economy) : 0,
+      statsAvailable: true,
     });
 
     res.status(201).json({
